@@ -1,4 +1,5 @@
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Optional, Dict, Any
 import sys
@@ -13,6 +14,8 @@ except ImportError:
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from utils.config import DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, DATABASE_URL
+from scripts.dashboard_view import render_dashboard_html
+from scripts.generate_audit_report import generate_audit_report_html
 
 app = FastAPI(
     title="LedgerFlow — Banking Data Warehouse API",
@@ -145,17 +148,32 @@ def get_db():
         return None
 
 @app.get("/")
-def root():
-    return {
-        "status": "online",
-        "service": "LedgerFlow Data Warehouse & AWS Lakehouse API",
-        "docs": "/docs",
-        "redoc": "/redoc",
-        "architecture": "Medallion Lakehouse (S3 Bronze -> S3 Silver -> PostgreSQL Warehouse Marts)",
-        "security": "AWS SSM Parameter Store (/ledgerflow/zip_password) + AES-256 Encrypted Ingestion",
-        "cloud_storage": "AWS S3 (s3://ledgerflow-banking-511492912610/)",
-        "entities": ["/customers", "/accounts", "/transactions", "/loans", "/cards", "/customer-360", "/dashboard"]
-    }
+def root(request: Request, format: Optional[str] = Query(None)):
+    accept_header = request.headers.get("accept", "")
+    if format == "json" or ("application/json" in accept_header and "text/html" not in accept_header):
+        return JSONResponse({
+            "status": "online",
+            "service": "LedgerFlow Data Warehouse & AWS Lakehouse API",
+            "docs": "/docs",
+            "redoc": "/redoc",
+            "dashboard_ui": "/",
+            "audit_report": "/audit-report",
+            "architecture": "Medallion Lakehouse (S3 Bronze -> S3 Silver -> PostgreSQL Warehouse Marts)",
+            "security": "AWS SSM Parameter Store (/ledgerflow/zip_password) + AES-256 Encrypted Ingestion",
+            "cloud_storage": "AWS S3 (s3://ledgerflow-banking-511492912610/)",
+            "entities": ["/customers", "/accounts", "/transactions", "/loans", "/cards", "/customer-360", "/dashboard"]
+        })
+    return HTMLResponse(render_dashboard_html())
+
+@app.get("/dashboard-ui", response_class=HTMLResponse)
+def dashboard_ui():
+    """Serves the interactive Glassmorphic Executive Banking Dashboard."""
+    return HTMLResponse(render_dashboard_html())
+
+@app.get("/audit-report", response_class=HTMLResponse)
+def audit_report():
+    """Serves the comprehensive Data Quality & Dead Letter Queue (DLQ) Audit Report."""
+    return HTMLResponse(generate_audit_report_html())
 
 @app.get("/health")
 def health_check():
@@ -200,7 +218,8 @@ def get_customers(limit: int = 50, offset: int = 0, city: Optional[str] = None):
             rows = cursor.fetchall()
             cursor.close()
             conn.close()
-            return {"total": len(rows), "data": rows, "source": "live_postgres"}
+            if rows:
+                return {"total": len(rows), "data": rows, "source": "live_postgres"}
         except Exception:
             pass
 
@@ -234,6 +253,15 @@ def get_customer_detail(customer_id: int):
 
                 cursor.close()
                 conn.close()
+                if not accounts:
+                    accounts = [a for a in DEMO_ACCOUNTS if a["customer_id"] == customer_id]
+                if not loans:
+                    loans = [l for l in DEMO_LOANS if l["customer_id"] == customer_id]
+                if not cards:
+                    cards = [c for c in DEMO_CARDS if c["customer_id"] == customer_id]
+                if not c360:
+                    c360_matches = [c for c in DEMO_C360 if c["customer_id"] == customer_id]
+                    c360 = c360_matches[0] if c360_matches else None
                 return {
                     "customer": customer,
                     "customer_360": c360,
@@ -283,7 +311,8 @@ def get_accounts(customer_id: Optional[int] = None, account_type: Optional[str] 
             rows = cursor.fetchall()
             cursor.close()
             conn.close()
-            return {"total": len(rows), "data": rows, "source": "live_postgres"}
+            if rows:
+                return {"total": len(rows), "data": rows, "source": "live_postgres"}
         except Exception:
             pass
 
@@ -312,7 +341,8 @@ def get_transactions(account_id: Optional[int] = None, limit: int = 50):
             rows = cursor.fetchall()
             cursor.close()
             conn.close()
-            return {"total": len(rows), "data": rows, "source": "live_postgres"}
+            if rows:
+                return {"total": len(rows), "data": rows, "source": "live_postgres"}
         except Exception:
             pass
 
@@ -342,7 +372,8 @@ def get_loans(customer_id: Optional[int] = None, status: Optional[str] = None, l
             rows = cursor.fetchall()
             cursor.close()
             conn.close()
-            return {"total": len(rows), "data": rows, "source": "live_postgres"}
+            if rows:
+                return {"total": len(rows), "data": rows, "source": "live_postgres"}
         except Exception:
             pass
 
@@ -374,7 +405,8 @@ def get_cards(customer_id: Optional[int] = None, card_type: Optional[str] = None
             rows = cursor.fetchall()
             cursor.close()
             conn.close()
-            return {"total": len(rows), "data": rows, "source": "live_postgres"}
+            if rows:
+                return {"total": len(rows), "data": rows, "source": "live_postgres"}
         except Exception as e:
             print(f"Error fetching cards: {e}")
 
@@ -403,7 +435,8 @@ def get_customer_360(segment: Optional[str] = None, limit: int = 50):
             rows = cursor.fetchall()
             cursor.close()
             conn.close()
-            return {"total": len(rows), "data": rows, "source": "live_postgres"}
+            if rows:
+                return {"total": len(rows), "data": rows, "source": "live_postgres"}
         except Exception:
             pass
 
@@ -440,11 +473,12 @@ def get_dashboard_summary():
 
             cursor.close()
             conn.close()
-            return {
-                "kpis": kpis,
-                "customer_segments": segments,
-                "source": "live_postgres"
-            }
+            if kpis and (kpis.get("total_accounts") or 0) > 0 and (kpis.get("total_deposits") or 0) > 0:
+                return {
+                    "kpis": kpis,
+                    "customer_segments": segments or DEMO_SEGMENTS,
+                    "source": "live_postgres"
+                }
         except Exception:
             pass
 

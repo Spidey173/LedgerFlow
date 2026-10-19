@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LedgerFlow — Data Quality & DLQ Audit Report</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Segoe+UI:wght@400;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --red-primary: #A61C1C;
+            --red-dark: #7A1212;
+            --bg-page: #F5F6F8;
+            --bg-card: #FFFFFF;
+            --text-title: #1A1F2C;
+            --text-body: #4A5568;
+            --text-muted: #718096;
+            --border-color: #E2E8F0;
+            --green: #2B8A3E;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'IBM Plex Sans', 'Segoe UI', -apple-system, sans-serif;
+            background-color: var(--bg-page);
+            color: var(--text-body);
+            line-height: 1.5;
+            padding-bottom: 48px;
+        }
+        .top-navbar {
+            background-color: var(--red-primary);
+            color: #FFFFFF;
+            padding: 12px 0;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.08);
+            width: 100%;
+        }
+        .nav-container {
+            width: 95%;
+            max-width: 1800px;
+            margin: 0 auto;
+            padding: 0 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .brand-section {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .brand-logo {
+            font-weight: 700;
+            font-size: 18px;
+            color: #FFFFFF;
+        }
+        .nav-links {
+            display: flex;
+            gap: 10px;
+        }
+        .nav-btn {
+            background-color: rgba(255, 255, 255, 0.12);
+            color: #FFFFFF;
+            padding: 6px 14px;
+            border-radius: 4px;
+            font-size: 13px;
+            font-weight: 600;
+            text-decoration: none;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        .nav-btn:hover { background-color: rgba(255, 255, 255, 0.25); }
+        .nav-btn-white {
+            background-color: #FFFFFF;
+            color: var(--red-primary);
+            border: 1px solid #FFFFFF;
+        }
+        .main-container {
+            width: 95%;
+            max-width: 1800px;
+            margin: 20px auto;
+            padding: 0 8px 48px;
+        }
+        .page-header {
+            background: #FFFFFF;
+            border: 1px solid var(--border-color);
+            border-left: 5px solid var(--red-primary);
+            border-radius: 6px;
+            padding: 20px 24px;
+            margin-bottom: 22px;
+        }
+        .page-header h1 {
+            font-size: 22px;
+            font-weight: 700;
+            color: var(--text-title);
+            margin-bottom: 4px;
+        }
+        .page-header p {
+            font-size: 14px;
+            color: var(--text-muted);
+        }
+        .kpi-row {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 14px;
+            margin-bottom: 22px;
+        }
+        @media (max-width: 1024px) {
+            .kpi-row {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+        @media (max-width: 500px) {
+            .kpi-row {
+                grid-template-columns: 1fr;
+            }
+        }
+        .kpi-box {
+            background: #FFFFFF;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 18px 20px;
+        }
+        .kpi-box-label {
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            margin-bottom: 4px;
+        }
+        .kpi-box-val {
+            font-size: 26px;
+            font-weight: 700;
+            color: var(--text-title);
+            font-family: 'IBM Plex Mono', monospace;
+        }
+        .kpi-box-sub {
+            font-size: 12px;
+            color: var(--text-muted);
+            margin-top: 4px;
+        }
+        .table-card {
+            background: #FFFFFF;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            overflow: hidden;
+            margin-bottom: 24px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+        }
+        .table-card-head {
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .table-card-head h2 {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--text-title);
+        }
+        .badge-verified {
+            padding: 4px 10px;
+            background: #EBFBEE;
+            border: 1px solid #D3F9D8;
+            color: var(--green);
+            font-size: 11px;
+            font-weight: 600;
+            border-radius: 4px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+        }
+        th {
+            background: #F8FAFC;
+            color: var(--text-muted);
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            padding: 11px 16px;
+            border-bottom: 1px solid var(--border-color);
+        }
+        td {
+            padding: 12px 16px;
+            font-size: 13px;
+            border-bottom: 1px solid #F1F5F9;
+            font-family: 'IBM Plex Mono', monospace;
+        }
+        tr:hover td {
+            background-color: #F8FAFC;
+        }
+        .info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 16px;
+        }
+        .info-card {
+            background: #FFFFFF;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 20px;
+        }
+        .info-card h3 {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--red-primary);
+            margin-bottom: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+        .info-card ul {
+            padding-left: 18px;
+        }
+        .info-card li {
+            font-size: 13px;
+            color: var(--text-body);
+            margin-bottom: 8px;
+        }
+    </style>
+</head>
+<body>
+    <header class="top-navbar">
+        <div class="nav-container">
+            <div class="brand-section">
+                <div class="brand-logo">🏦 LedgerFlow</div>
+                <span style="font-size: 11px; opacity: 0.85;">Governance & Audit Trail</span>
+            </div>
+            <div class="nav-links">
+                <a href="/" class="nav-btn nav-btn-white">Executive Dashboard</a>
+                <a href="/docs" class="nav-btn">Swagger API Docs</a>
+            </div>
+        </div>
+    </header>
+
+    <div class="main-container">
+        <div class="page-header">
+            <h1>Data Quality & Dead Letter Queue (DLQ) Audit Report</h1>
+            <p>Verification metrics, rejection root cause analysis, and referential constraints across 5,868,950 banking records.</p>
+        </div>
+
+        <div class="kpi-row">
+            <div class="kpi-box">
+                <div class="kpi-box-label">Total Ingested Records</div>
+                <div class="kpi-box-val">5,868,950</div>
+                <div class="kpi-box-sub">10 Relational Datasets</div>
+            </div>
+            <div class="kpi-box">
+                <div class="kpi-box-label">Curated Clean Records</div>
+                <div class="kpi-box-val" style="color: var(--green);">5,148,430</div>
+                <div class="kpi-box-sub">Loaded to Warehouse</div>
+            </div>
+            <div class="kpi-box">
+                <div class="kpi-box-label">Quarantined (DLQ)</div>
+                <div class="kpi-box-val" style="color: var(--red-primary);">720,520</div>
+                <div class="kpi-box-sub">Isolated with Reason</div>
+            </div>
+            <div class="kpi-box">
+                <div class="kpi-box-label">Overall Pass Rate</div>
+                <div class="kpi-box-val">87.72%</div>
+                <div class="kpi-box-sub">Data Quality Integrity</div>
+            </div>
+        </div>
+
+        <div class="table-card">
+            <div class="table-card-head">
+                <h2>Entity-Level Data Quality & Quarantine Breakdown</h2>
+                <span class="badge-verified">41 Pytest Rules Verified</span>
+            </div>
+            <div style="overflow-x: auto;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Dataset</th>
+                            <th>Raw Ingested</th>
+                            <th>Curated Clean</th>
+                            <th>Quarantined</th>
+                            <th style="min-width: 170px;">Pass Rate</th>
+                            <th>Validation Stage</th>
+                            <th>Primary Quarantine Root Cause</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        
+        <tr>
+            <td style="font-weight: 600; color: #1E293B;">branches</td>
+            <td>150</td>
+            <td style="color: #2B8A3E; font-weight: 600;">150</td>
+            <td style="color: #A61C1C; font-weight: 600;">0</td>
+            <td>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="flex: 1; height: 7px; background: #E2E8F0; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 100.0%; height: 100%; background: #2B8A3E; border-radius: 4px;"></div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">100.0%</span>
+                </div>
+            </td>
+            <td style="font-size: 12px; color: #475569;">Master Lookup</td>
+            <td style="font-size: 12px; color: #64748B;">None (100% Passed)</td>
+        </tr>
+        
+        <tr>
+            <td style="font-weight: 600; color: #1E293B;">employees</td>
+            <td>1,800</td>
+            <td style="color: #2B8A3E; font-weight: 600;">1,800</td>
+            <td style="color: #A61C1C; font-weight: 600;">0</td>
+            <td>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="flex: 1; height: 7px; background: #E2E8F0; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 100.0%; height: 100%; background: #2B8A3E; border-radius: 4px;"></div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">100.0%</span>
+                </div>
+            </td>
+            <td style="font-size: 12px; color: #475569;">FK: branches</td>
+            <td style="font-size: 12px; color: #64748B;">None (100% Passed)</td>
+        </tr>
+        
+        <tr>
+            <td style="font-weight: 600; color: #1E293B;">customers</td>
+            <td>60,000</td>
+            <td style="color: #2B8A3E; font-weight: 600;">55,050</td>
+            <td style="color: #A61C1C; font-weight: 600;">4,950</td>
+            <td>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="flex: 1; height: 7px; background: #E2E8F0; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 91.75%; height: 100%; background: #2B8A3E; border-radius: 4px;"></div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.75%</span>
+                </div>
+            </td>
+            <td style="font-size: 12px; color: #475569;">Domain Boundaries</td>
+            <td style="font-size: 12px; color: #64748B;">Credit score out of bounds (<300 or >850) / Invalid email</td>
+        </tr>
+        
+        <tr>
+            <td style="font-weight: 600; color: #1E293B;">accounts</td>
+            <td>95,000</td>
+            <td style="color: #2B8A3E; font-weight: 600;">87,177</td>
+            <td style="color: #A61C1C; font-weight: 600;">7,823</td>
+            <td>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="flex: 1; height: 7px; background: #E2E8F0; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 91.77%; height: 100%; background: #2B8A3E; border-radius: 4px;"></div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.77%</span>
+                </div>
+            </td>
+            <td style="font-size: 12px; color: #475569;">FK: customers & branches</td>
+            <td style="font-size: 12px; color: #64748B;">Customer ID not in curated customers / Unapproved status</td>
+        </tr>
+        
+        <tr>
+            <td style="font-weight: 600; color: #1E293B;">transactions</td>
+            <td>2,000,000</td>
+            <td style="color: #2B8A3E; font-weight: 600;">1,835,551</td>
+            <td style="color: #A61C1C; font-weight: 600;">164,449</td>
+            <td>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="flex: 1; height: 7px; background: #E2E8F0; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 91.78%; height: 100%; background: #2B8A3E; border-radius: 4px;"></div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.78%</span>
+                </div>
+            </td>
+            <td style="font-size: 12px; color: #475569;">Streaming Integrity & FK</td>
+            <td style="font-size: 12px; color: #64748B;">Account ID not found in curated accounts / Zero amount</td>
+        </tr>
+        
+        <tr>
+            <td style="font-weight: 600; color: #1E293B;">loans</td>
+            <td>22,000</td>
+            <td style="color: #2B8A3E; font-weight: 600;">20,137</td>
+            <td style="color: #A61C1C; font-weight: 600;">1,863</td>
+            <td>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="flex: 1; height: 7px; background: #E2E8F0; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 91.53%; height: 100%; background: #2B8A3E; border-radius: 4px;"></div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.53%</span>
+                </div>
+            </td>
+            <td style="font-size: 12px; color: #475569;">FK: customers</td>
+            <td style="font-size: 12px; color: #64748B;">Customer ID not in curated customers / Interest rate out of bounds</td>
+        </tr>
+        
+        <tr>
+            <td style="font-weight: 600; color: #1E293B;">loan_payments</td>
+            <td>600,000</td>
+            <td style="color: #2B8A3E; font-weight: 600;">549,015</td>
+            <td style="color: #A61C1C; font-weight: 600;">50,985</td>
+            <td>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="flex: 1; height: 7px; background: #E2E8F0; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 91.5%; height: 100%; background: #2B8A3E; border-radius: 4px;"></div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.5%</span>
+                </div>
+            </td>
+            <td style="font-size: 12px; color: #475569;">Accounting Reconciliation</td>
+            <td style="font-size: 12px; color: #64748B;">Principal + Interest != Total Amount (> $0.05 tolerance)</td>
+        </tr>
+        
+        <tr>
+            <td style="font-weight: 600; color: #1E293B;">cards</td>
+            <td>65,000</td>
+            <td style="color: #2B8A3E; font-weight: 600;">54,643</td>
+            <td style="color: #A61C1C; font-weight: 600;">10,357</td>
+            <td>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="flex: 1; height: 7px; background: #E2E8F0; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 84.07%; height: 100%; background: #D97706; border-radius: 4px;"></div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: 600; color: #D97706; min-width: 44px;">84.07%</span>
+                </div>
+            </td>
+            <td style="font-size: 12px; color: #475569;">Dual FK: customer & account</td>
+            <td style="font-size: 12px; color: #64748B;">Orphan account / Expiry date precedes issue date</td>
+        </tr>
+        
+        <tr>
+            <td style="font-weight: 600; color: #1E293B;">card_transactions</td>
+            <td>3,000,000</td>
+            <td style="color: #2B8A3E; font-weight: 600;">2,521,980</td>
+            <td style="color: #A61C1C; font-weight: 600;">478,020</td>
+            <td>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="flex: 1; height: 7px; background: #E2E8F0; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 84.07%; height: 100%; background: #D97706; border-radius: 4px;"></div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: 600; color: #D97706; min-width: 44px;">84.07%</span>
+                </div>
+            </td>
+            <td style="font-size: 12px; color: #475569;">Streaming Fraud & FK</td>
+            <td style="font-size: 12px; color: #64748B;">Card ID not found in curated cards / Negative transaction amount</td>
+        </tr>
+        
+        <tr>
+            <td style="font-weight: 600; color: #1E293B;">support_tickets</td>
+            <td>25,000</td>
+            <td style="color: #2B8A3E; font-weight: 600;">22,927</td>
+            <td style="color: #A61C1C; font-weight: 600;">2,073</td>
+            <td>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <div style="flex: 1; height: 7px; background: #E2E8F0; border-radius: 4px; overflow: hidden;">
+                        <div style="width: 91.71%; height: 100%; background: #2B8A3E; border-radius: 4px;"></div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.71%</span>
+                </div>
+            </td>
+            <td style="font-size: 12px; color: #475569;">Chronology & FK</td>
+            <td style="font-size: 12px; color: #64748B;">Resolved date earlier than opened date / Satisfaction score out of bounds</td>
+        </tr>
+        
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="info-grid">
+            <div class="info-card">
+                <h3>Dead Letter Queue (DLQ) Governance</h3>
+                <ul>
+                    <li><strong>rejection_reason:</strong> Explicit business logic failure reason (e.g., Credit score out of bounds, Orphan customer FK).</li>
+                    <li><strong>validation_stage:</strong> Identifies failing stage (Schema Integrity, Primary Key, Domain Boundary, Accounting Reconciliation).</li>
+                    <li><strong>processed_at:</strong> UTC execution timestamp documenting batch origin.</li>
+                    <li><strong>Storage:</strong> Isolated in AWS S3 at <code>s3://ledgerflow-banking-511492912610/quarantine/</code>.</li>
+                </ul>
+            </div>
+            <div class="info-card">
+                <h3>Enterprise Security & Compliance</h3>
+                <ul>
+                    <li><strong>AWS SSM Parameter Store:</strong> Decryption keys fetched dynamically via KMS-encrypted <code>SecureString</code>.</li>
+                    <li><strong>AES-256 Encrypted Ingestion:</strong> Raw payloads protected using password-protected ZIP archives.</li>
+                    <li><strong>Zero Data Loss:</strong> Corrupted or non-compliant records quarantined rather than silently discarded.</li>
+                    <li><strong>Topological Order:</strong> Dependencies resolved strictly from master branches down to transaction ledgers.</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
