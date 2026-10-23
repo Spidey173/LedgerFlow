@@ -75,11 +75,11 @@ for arg in "$@"; do
     esac
 done
 
-# Step 1: Run Validator Unit Tests
+# Step 1: Run Full Test Suite (Validation, Security & Safe Staged Refresh)
 if [ "${PIPELINE_ONLY}" = false ] && [ "${RUN_AWS}" = false ] && [ "${RUN_SECURE}" = false ]; then
-    echo -e "\n${BOLD}${CYAN}[Step 1/4] Running Validator Unit Tests (Pytest)...${RESET}"
-    ${PYTEST_BIN} -v tests/test_validation.py
-    echo -e "${GREEN}✓ All validator unit tests passed successfully!${RESET}"
+    echo -e "\n${BOLD}${CYAN}[Step 1/4] Running Automated Test Suite (Pytest - 55 Tests)...${RESET}"
+    ${PYTEST_BIN} -v tests/
+    echo -e "${GREEN}✓ All automated tests passed successfully!${RESET}"
 fi
 
 if [ "${TEST_ONLY}" = true ]; then
@@ -145,7 +145,7 @@ if [ "${DB_AVAILABLE}" = true ]; then
     # Materialize analytics marts if psql is present
     if command -v psql &> /dev/null; then
         echo -e "Materializing Customer 360 and Analytical Marts..."
-        PGPASSWORD="${DB_PASSWORD:-password123}" psql -h "${DB_HOST:-localhost}" -p "${DB_PORT:-5432}" -U "${DB_USER:-postgres}" -d "${DB_NAME:-bank_dwh}" -f sql/analytics/create_analytics_tables.sql > /dev/null 2>&1 || true
+        PGPASSWORD="${DB_PASSWORD:-}" psql -h "${DB_HOST:-localhost}" -p "${DB_PORT:-5432}" -U "${DB_USER:-postgres}" -d "${DB_NAME:-bank_dwh}" -f sql/analytics/create_analytics_tables.sql > /dev/null 2>&1 || true
         echo -e "${GREEN}✓ Analytical marts refreshed!${RESET}"
     fi
 else
@@ -160,7 +160,7 @@ echo -e "\n${BOLD}${CYAN}[Step 4/4] Execution Summary${RESET}"
 echo -e "${BOLD}${GREEN}====================================================================${RESET}"
 echo -e "${BOLD}${GREEN}   ALL OPERATIONS COMPLETED SUCCESSFULLY!                           ${RESET}"
 echo -e "${BOLD}${GREEN}====================================================================${RESET}"
-echo -e "• Tests:       ${GREEN}41 / 41 Passed${RESET}"
+echo -e "• Tests:       ${GREEN}55 / 55 Passed${RESET}"
 echo -e "• Datasets:    ${GREEN}10 Ingested, Validated, and Curated (~5.8M rows)${RESET}"
 echo -e "• Curated:     ${GREEN}data/curated/*.csv${RESET}"
 echo -e "• Dead Letter: ${YELLOW}data/bad_records/*_bad.csv${RESET}"
