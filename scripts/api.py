@@ -224,6 +224,7 @@ def root(request: Request, format: Optional[str] = Query(None)):
         return JSONResponse({
             "status": "online",
             "service": "LedgerFlow Data Warehouse & AWS Lakehouse API",
+            "data_environment": "synthetic demo data (non-production, benchmark workload)",
             "docs": "/docs",
             "redoc": "/redoc",
             "dashboard_ui": "/",

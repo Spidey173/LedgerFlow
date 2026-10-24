@@ -282,6 +282,9 @@ def generate_audit_report_html() -> str:
             <div class="brand-section">
                 <div class="brand-logo">🏦 LedgerFlow</div>
                 <span style="font-size: 11px; opacity: 0.85;">Governance & Audit Trail</span>
+                <span style="background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.05em; display: inline-flex; align-items: center; gap: 4px; margin-left: 6px;">
+                    <span style="display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #ef4444;"></span> Synthetic Demo Data
+                </span>
             </div>
             <div class="nav-links">
                 <a href="/" class="nav-btn nav-btn-white">Executive Dashboard</a>
@@ -295,6 +298,21 @@ def generate_audit_report_html() -> str:
             <h1>Data Quality & Dead Letter Queue (DLQ) Audit Report</h1>
             <p>Verification metrics, rejection root cause analysis, and referential constraints across 5,868,950 banking records.</p>
         </div>
+
+        <!-- Synthetic Demo Data Notice -->
+        <div style="background: linear-gradient(135deg, rgba(239, 68, 68, 0.12) 0%, rgba(185, 28, 28, 0.08) 100%); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 12px; padding: 14px 20px; margin-bottom: 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <span style="font-size: 20px;">🛡️</span>
+                <div>
+                    <strong style="color: #f87171; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em;">Notice: Synthetic Benchmark Environment</strong>
+                    <p style="margin: 2px 0 0 0; color: #cbd5e1; font-size: 12px; line-height: 1.4;">
+                        All audits, data quality rules, and Dead Letter Queue (DLQ) quarantine records reflect <strong>artificially synthesized test datasets</strong> designed to evaluate ETL fault tolerance and referential integrity. No real-world customer or financial data is involved.
+                    </p>
+                </div>
+            </div>
+            <span style="font-size: 11px; color: #94a3b8; background: rgba(15, 23, 42, 0.6); padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.08); white-space: nowrap;">
+                55 Automated Tests • 41 DQ Validators
+            </span>
 
         <div class="kpi-row">
             <div class="kpi-box">

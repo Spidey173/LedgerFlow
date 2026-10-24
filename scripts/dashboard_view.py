@@ -466,6 +466,9 @@ def render_dashboard_html() -> str:
                     <span>🏦</span> LedgerFlow
                 </div>
                 <span class="brand-tag">Banking Data Warehouse</span>
+                <span class="synthetic-badge" style="background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.05em; display: inline-flex; align-items: center; gap: 4px;">
+                    <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #ef4444;"></span> Synthetic Demo Data
+                </span>
             </div>
             <div class="nav-links">
                 <a href="/audit-report" class="nav-btn">📑 Quality Audit Report</a>
@@ -490,6 +493,23 @@ def render_dashboard_html() -> str:
                 <span>PostgreSQL Warehouse Active • 55 Tests Passing (41 Data Quality)</span>
             </div>
         </section>
+
+        <!-- Synthetic Demo Data Notice Banner -->
+        <div class="synthetic-notice-banner" style="background: linear-gradient(135deg, rgba(239, 68, 68, 0.12) 0%, rgba(185, 28, 28, 0.08) 100%); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 12px; padding: 14px 20px; margin-bottom: 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <span style="font-size: 20px;">🛡️</span>
+                <div>
+                    <strong style="color: #f87171; font-size: 13.5px; text-transform: uppercase; letter-spacing: 0.04em;">Notice: Synthetic Demo Data Environment</strong>
+                    <p style="margin: 2px 0 0 0; color: #cbd5e1; font-size: 12.5px; line-height: 1.4;">
+                        All customer names, accounts, balances, loan portfolios, and transaction records displayed on this dashboard and warehouse are <strong>synthetically generated for demonstration and load-testing purposes</strong>. No real banking customer or financial account data is stored or processed.
+                    </p>
+                </div>
+            </div>
+            <span style="font-size: 11px; color: #94a3b8; background: rgba(15, 23, 42, 0.6); padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.08); white-space: nowrap;">
+                Benchmark Workload • 5.86M Synthetic Rows
+            </span>
+        </div>
+
 
         <!-- KPI Grid -->
         <section class="kpi-grid">
@@ -601,7 +621,7 @@ def render_dashboard_html() -> str:
         </section>
 
         <footer class="footer">
-            LedgerFlow Banking Platform • Built with Python, PostgreSQL, AWS S3, and FastAPI • 55 Automated Pytest Suites Passing
+            LedgerFlow Platform • Synthetic Demo Data (5.86M Records) • Built with Python, PostgreSQL, AWS S3, and FastAPI • 55 Automated Pytest Suites Passing
         </footer>
     </main>
 
