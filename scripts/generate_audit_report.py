@@ -322,7 +322,7 @@ def generate_audit_report_html() -> str:
         <div class="table-card">
             <div class="table-card-head">
                 <h2>Entity-Level Data Quality & Quarantine Breakdown</h2>
-                <span class="badge-verified">41 Pytest Rules Verified</span>
+                <span class="badge-verified" title="41 Data Quality Validators out of 55 Total Pytests">41 Data Quality Rules (55 Pytests Verified)</span>
             </div>
             <div style="overflow-x: auto;">
                 <table>

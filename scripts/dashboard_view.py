@@ -487,7 +487,7 @@ def render_dashboard_html() -> str:
             </div>
             <div class="system-status">
                 <span class="status-dot"></span>
-                <span>PostgreSQL Warehouse Active • 41 Tests Passing</span>
+                <span>PostgreSQL Warehouse Active • 55 Tests Passing (41 Data Quality)</span>
             </div>
         </section>
 
@@ -572,7 +572,7 @@ def render_dashboard_html() -> str:
                 <div class="flow-box">
                     <div class="flow-num">Stage 04</div>
                     <div class="flow-name">Data Quality</div>
-                    <div class="flow-detail">41 Pytest Rules & DLQ</div>
+                    <div class="flow-detail">41 Data Quality Rules & DLQ (55 Total Tests)</div>
                 </div>
                 <div class="flow-box">
                     <div class="flow-num">Stage 05</div>
@@ -601,7 +601,7 @@ def render_dashboard_html() -> str:
         </section>
 
         <footer class="footer">
-            LedgerFlow Banking Platform • Built with Python, PostgreSQL, AWS S3, and FastAPI • 41 Unit Tests Passing
+            LedgerFlow Banking Platform • Built with Python, PostgreSQL, AWS S3, and FastAPI • 55 Automated Pytest Suites Passing
         </footer>
     </main>
 
