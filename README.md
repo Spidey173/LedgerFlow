@@ -19,7 +19,7 @@
 | **Problem** | Ingesting multi-million-row financial datasets risks foreign-key dependency deadlocks, unhandled corrupt rows crashing pipeline execution, and plaintext credentials leaking in code. |
 | **Architecture** | Dynamic in-memory AES-256 decryption via **AWS SSM Parameter Store (KMS SecureString)**, 4-tier topological dependency sorting, an audited **AWS S3 Dead Letter Queue (DLQ)**, and native bulk binary **PostgreSQL COPY streaming** chunked with generators. |
 | **Evidence & Benchmarks** | **~42,000 rows/sec** bulk binary COPY streaming (~2.1m for 5.15M+ clean records), **720,000+ quarantined invalid rows** isolated with audit metadata and zero pipeline crashes, verified by **55 automated Pytests**. |
-| **Scope & Boundaries** | **Synthetic Data**: 5.86M banking records generated via deterministic Python scripts across 10 relational tables. **Deployment**: Executive KPI dashboard and Swagger API live on Vercel; AWS S3/Glue lakehouse and Airflow DAGs run in local container staging. |
+| **Scope & Boundaries** | **Synthetic Data**: 5.86M banking records generated via deterministic Python scripts across 10 relational tables. **Local Benchmark Environment**: Measured locally in containerized PostgreSQL 16 on Docker (Apple M-series, 16GB). **Live UI + Local Backend**: Executive KPI dashboard live on Vercel; AWS S3/Glue lakehouse, PyFlink, and Airflow DAGs run in local container backend. |
 | **Verified Test Suite** | **55 / 55 Pytests passing** (41 Data Quality, 7 API Security, 3 Staged Refresh, 4 Live PostgreSQL). |
 
 ---
