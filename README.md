@@ -39,7 +39,7 @@
                                                            └────────────────────────┘
 ```
 
-* **Guarantee**: Zero foreign key constraint violations and zero pipeline stalls across 5.86M records. Complete auditability for 720k+ quarantined records on the public audit portal.
+* **Guarantee**: Zero foreign key constraint violations and zero pipeline stalls across 5.86M synthetic records verified in local benchmark test runs. Complete auditability for 720k+ quarantined records on the public audit portal.
 
 ---
 
