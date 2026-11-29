@@ -26,3 +26,6 @@ docker-compose.yml
 Makefile
 run_all.sh
 requirements-dev.txt
+pyproject.toml
+.pre-commit-config.yaml
+.python-version

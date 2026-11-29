@@ -1,4 +1,4 @@
-.PHONY: all run test etl load api docker clean help
+.PHONY: all run test test-db lint format etl load api docker clean help
 
 all: run
 
@@ -11,6 +11,13 @@ test:
 test-db:
 	createdb ledgerflow_test_db 2>/dev/null || true
 	psql -d ledgerflow_test_db -f sql/schema/create_tables.sql
+
+lint:
+	ruff check .
+
+format:
+	black .
+	ruff check --fix .
 
 etl:
 	python3 scripts/run_pipeline.py
@@ -47,8 +54,10 @@ aws-secure:
 help:
 	@echo "LedgerFlow: Modern Banking Data Platform - Available Commands:"
 	@echo "  make run          - Run unit tests and full 10-dataset ETL pipeline"
-	@echo "  make test         - Run 55 test cases with pytest"
+	@echo "  make test         - Run pytest test suite"
 	@echo "  make test-db      - Initialize local PostgreSQL test database schema"
+	@echo "  make lint         - Run ruff linter across codebase"
+	@echo "  make format       - Format code with black and ruff"
 	@echo "  make etl          - Run the master ETL pipeline across all 10 datasets"
 	@echo "  make load         - Bulk load curated data into PostgreSQL data warehouse"
 	@echo "  make aws-upload   - Ingest raw banking CSVs to AWS S3 Data Lake (Bronze)"
