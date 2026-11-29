@@ -8,18 +8,10 @@ from botocore.exceptions import ClientError
 # Add project root to sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils.config import (
-    AWS_ACCESS_KEY_ID,
-    AWS_SECRET_ACCESS_KEY,
-    AWS_DEFAULT_REGION,
-    S3_BUCKET_NAME,
-    DB_HOST,
-    DB_PORT,
-    DB_NAME,
-    DB_USER,
-    DB_PASSWORD,
-)
+from utils.config import S3_BUCKET_NAME
+from utils.db import create_pg_connection
 from utils.logger import get_logger
+from cloud_aws.s3_uploader import get_s3_client
 
 # Import tested validation and transformation modules
 from validation.branch_validation import validate_branches
@@ -36,24 +28,13 @@ from transformation.transaction_transform import transform_transactions
 logger = get_logger("glue_banking_etl")
 
 def get_s3_boto_client():
-    """Returns an authenticated boto3 S3 client."""
-    import boto3
-    return boto3.client(
-        "s3",
-        region_name=AWS_DEFAULT_REGION,
-        aws_access_key_id=AWS_ACCESS_KEY_ID,
-        aws_secret_access_key=AWS_SECRET_ACCESS_KEY,
-    )
+    """Returns an authenticated boto3 S3 client via shared S3 helper."""
+    return get_s3_client()
+
 
 def get_postgres_connection():
     """Establishes connection to the target PostgreSQL warehouse."""
-    return psycopg2.connect(
-        host=DB_HOST,
-        port=DB_PORT,
-        dbname=DB_NAME,
-        user=DB_USER,
-        password=DB_PASSWORD,
-    )
+    return create_pg_connection(raise_on_missing=True)
 
 def download_s3_to_memory(s3_client, bucket: str, s3_key: str):
     """Streams an S3 object into a Pandas DataFrame; returns None if not found."""

@@ -14,6 +14,7 @@ except ImportError:
     PSYCOPG2_AVAILABLE = False
 
 import utils.config as app_config
+from utils.db import try_pg_connection
 from utils.logger import get_logger
 from scripts.dashboard_view import render_dashboard_html
 from scripts.generate_audit_report import generate_audit_report_html
@@ -192,24 +193,7 @@ DEMO_C360 = [
 def get_db():
     if not PSYCOPG2_AVAILABLE:
         return None
-    try:
-        db_url = os.getenv("DATABASE_URL") or app_config.DATABASE_URL
-        if db_url:
-            return psycopg2.connect(db_url, connect_timeout=5, cursor_factory=RealDictCursor)
-        if not app_config.DB_PASSWORD and not os.getenv("DB_PASSWORD"):
-            return None
-        return psycopg2.connect(
-            host=app_config.DB_HOST,
-            port=app_config.DB_PORT,
-            dbname=app_config.DB_NAME,
-            user=app_config.DB_USER,
-            password=app_config.DB_PASSWORD,
-            connect_timeout=3,
-            cursor_factory=RealDictCursor
-        )
-    except Exception as e:
-        logger.warning(f"Database connection attempt failed: {e}")
-        return None
+    return try_pg_connection(cursor_factory=RealDictCursor, connect_timeout=3, logger=logger)
 
 def handle_db_error(error_msg: str):
     """

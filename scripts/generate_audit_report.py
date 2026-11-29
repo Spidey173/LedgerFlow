@@ -18,6 +18,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import utils.config as app_config
+from utils.db import try_pg_connection
 
 DATASET_SPECS = [
     ("branches", "Master Lookup"),
@@ -76,22 +77,7 @@ def _inspect_bad_csv(csv_path: str) -> Tuple[int, str, Optional[str]]:
 
 def _default_db_conn():
     """Return a psycopg2 connection if configured and reachable, otherwise None."""
-    if not app_config.validate_db_credentials(raise_on_missing=False):
-        return None
-    try:
-        import psycopg2
-        if app_config.DATABASE_URL:
-            return psycopg2.connect(app_config.DATABASE_URL, connect_timeout=2)
-        return psycopg2.connect(
-            host=app_config.DB_HOST,
-            port=app_config.DB_PORT,
-            dbname=app_config.DB_NAME,
-            user=app_config.DB_USER,
-            password=app_config.DB_PASSWORD,
-            connect_timeout=2,
-        )
-    except Exception:
-        return None
+    return try_pg_connection(connect_timeout=2)
 
 
 def compute_audit_metrics(

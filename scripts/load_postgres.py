@@ -6,28 +6,20 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from utils.config import (
-    DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, DATABASE_URL,
     validate_db_credentials,
     BRANCHES_CURATED, EMPLOYEES_CURATED, CUSTOMERS_CURATED,
     ACCOUNTS_CURATED, TRANSACTIONS_CURATED, LOANS_CURATED,
     LOAN_PAYMENTS_CURATED, CARDS_CURATED, CARD_TRANSACTIONS_CURATED,
     SUPPORT_TICKETS_CURATED
 )
+from utils.db import create_pg_connection
 from utils.logger import get_logger
 
 logger = get_logger("db_loader")
 
 def get_connection():
     validate_db_credentials(raise_on_missing=True)
-    if DATABASE_URL:
-        return psycopg2.connect(DATABASE_URL)
-    return psycopg2.connect(
-        host=DB_HOST,
-        port=DB_PORT,
-        dbname=DB_NAME,
-        user=DB_USER,
-        password=DB_PASSWORD
-    )
+    return create_pg_connection(raise_on_missing=False)
 
 def copy_csv_to_table(cursor, table_name: str, csv_path: str):
     logger.info(f"Loading {csv_path} into staging '{table_name}' via COPY...")
