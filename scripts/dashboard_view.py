@@ -489,8 +489,8 @@ def render_dashboard_html() -> str:
                 <p>Topological Batch ETL, AWS S3 Lakehouse Ingestion & Automated Dead Letter Queue (DLQ) across 5.86M banking records.</p>
             </div>
             <div class="system-status">
-                <span class="status-dot"></span>
-                <span>PostgreSQL Warehouse Active • 55 Tests Passing (41 Data Quality)</span>
+                <span class="status-dot" id="dbStatusDot"></span>
+                <span id="dbStatusText">Checking PostgreSQL Warehouse...</span>
             </div>
         </section>
 
@@ -791,6 +791,27 @@ def render_dashboard_html() -> str:
 
         // Initialize table with customers view
         switchTable('customers');
+
+        // Query live /health endpoint for database status instead of hardcoding
+        async function refreshWarehouseStatus() {
+            const dot = document.getElementById('dbStatusDot');
+            const label = document.getElementById('dbStatusText');
+            try {
+                const resp = await fetch('/health');
+                const data = await resp.json();
+                if (resp.ok && data.database === 'up') {
+                    dot.style.background = '#22c55e';
+                    label.textContent = 'PostgreSQL Warehouse Active';
+                } else {
+                    dot.style.background = '#ef4444';
+                    label.textContent = 'PostgreSQL Warehouse Offline (Demo UI)';
+                }
+            } catch (err) {
+                dot.style.background = '#ef4444';
+                label.textContent = 'PostgreSQL Warehouse Unreachable';
+            }
+        }
+        refreshWarehouseStatus();
     </script>
 </body>
 </html>

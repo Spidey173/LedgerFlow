@@ -7,13 +7,47 @@ import utils.config as config
 
 client = TestClient(app)
 
-def test_health_liveness():
-    """Verify health endpoint returns 200 with service information."""
+def test_health_database_up(monkeypatch):
+    """Verify /health runs SELECT 1 and returns 200 when database is reachable."""
+    class DummyCursor:
+        def __init__(self):
+            self.queries = []
+        def execute(self, sql):
+            self.queries.append(sql)
+        def close(self):
+            pass
+
+    class DummyConn:
+        def __init__(self):
+            self.cur = DummyCursor()
+        def cursor(self):
+            return self.cur
+        def close(self):
+            pass
+
+    dummy_conn = DummyConn()
+    monkeypatch.setattr("scripts.api.get_db", lambda: dummy_conn)
+
     response = client.get("/health")
     assert response.status_code == 200
-    data = response.json()
-    assert data["status"] == "healthy"
-    assert "auth_enabled" in data
+    assert response.json() == {"status": "ok", "database": "up"}
+    assert "SELECT 1;" in dummy_conn.cur.queries
+
+
+def test_health_database_down(monkeypatch):
+    """Verify /health returns 503 when PostgreSQL is unavailable."""
+    monkeypatch.setattr("scripts.api.get_db", lambda: None)
+    response = client.get("/health")
+    assert response.status_code == 503
+    assert response.json() == {"status": "error", "database": "down"}
+
+
+def test_api_keys_required_when_auth_enabled(monkeypatch):
+    """Verify startup configuration check rejects empty API_KEYS when auth is enabled."""
+    monkeypatch.setattr(config, "API_AUTH_ENABLED", True)
+    monkeypatch.setattr(config, "API_KEYS", {})
+    with pytest.raises(RuntimeError, match="API_KEYS"):
+        config.validate_api_auth_config()
 
 def test_health_readiness():
     """Verify readiness check reports connection and operational state."""

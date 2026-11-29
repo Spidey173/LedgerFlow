@@ -28,6 +28,11 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 
+
+@app.on_event("startup")
+def verify_security_config():
+    app_config.validate_api_auth_config()
+
 # Restrict CORS to configured origins (no wildcard in production)
 app.add_middleware(
     CORSMiddleware,
@@ -248,13 +253,25 @@ def audit_report():
 
 @app.get("/health")
 def health_check():
-    """Liveness probe: verifies service process is running."""
-    return {
-        "status": "healthy",
-        "service": "LedgerFlow Banking Platform",
-        "auth_enabled": app_config.API_AUTH_ENABLED,
-        "demo_mode": app_config.DEMO_MODE
-    }
+    """Health check probe: verifies PostgreSQL connectivity via SELECT 1."""
+    conn = get_db()
+    if conn:
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT 1;")
+            cur.close()
+            conn.close()
+            return {"status": "ok", "database": "up"}
+        except Exception as exc:
+            logger.error(f"Health check SELECT 1 failed: {exc}")
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"status": "error", "database": "down"},
+    )
 
 @app.get("/health/ready")
 def readiness_check():

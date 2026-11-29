@@ -30,7 +30,7 @@ DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_PORT = int(os.getenv("DB_PORT", 5432))
 DB_NAME = os.getenv("DB_NAME", "bank_dwh")
 DB_USER = os.getenv("DB_USER", "postgres")
-DB_PASSWORD = os.getenv("DB_PASSWORD", "")
+DB_PASSWORD = os.getenv("DB_PASSWORD") or os.getenv("POSTGRES_PASSWORD", "")
 
 # API Security & Operations
 # Comma-separated list of allowed origins. Defaults to local UI/API origins if not provided.
@@ -64,6 +64,14 @@ DEMO_MODE = os.getenv("DEMO_MODE", "false").lower() in ("true", "1", "yes")
 
 # Secret Decryption Key (for encrypted zip ingestion)
 ZIP_DECRYPTION_PASSWORD = os.getenv("ZIP_DECRYPTION_PASSWORD", "")
+
+def validate_api_auth_config() -> None:
+    """Requires non-empty API_KEYS when Bearer authentication is enabled."""
+    if API_AUTH_ENABLED and not API_KEYS:
+        raise RuntimeError(
+            "API_KEYS must be configured when API_AUTH_ENABLED=true."
+        )
+
 
 def validate_db_credentials(raise_on_missing: bool = False) -> bool:
     """Verifies that database credentials are provided before attempting connection."""
