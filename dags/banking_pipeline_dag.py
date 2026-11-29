@@ -1,6 +1,9 @@
 """
-Apache Airflow DAG demonstrating scheduled dependency orchestration for the
-10-dataset LedgerFlow Data Platform.
+Reference Apache Airflow DAG definition for scheduled dependency orchestration
+of the 10-dataset LedgerFlow Data Platform.
+
+Note: Reference / local-only definition. Not provisioned in docker-compose.yml
+and requires an external Apache Airflow installation to execute.
 
 Pipeline Dependency Architecture:
 1. Master / Dimension lookups: Branches, Customers

@@ -1,39 +1,198 @@
 """
 LedgerFlow — Data Quality & Dead Letter Queue (DLQ) Audit Report Generator
 --------------------------------------------------------------------------
-Clean, non-AI corporate red banking style for executive compliance & governance.
+Computes entity-level audit metrics directly from pipeline CSV outputs
+(data/curated and data/bad_records) or from the PostgreSQL warehouse when
+CSV outputs are not mounted.
 """
 
+import csv
+import html
 import os
 import sys
+from collections import Counter
 from datetime import datetime, timezone
+from typing import Callable, Dict, List, Optional, Tuple
 
 # Add project root to sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-AUDIT_DATASETS = [
-    {"name": "branches", "raw": 150, "curated": 150, "bad": 0, "pass_rate": 100.0, "stage": "Master Lookup", "top_reason": "None (100% Passed)"},
-    {"name": "employees", "raw": 1800, "curated": 1800, "bad": 0, "pass_rate": 100.0, "stage": "FK: branches", "top_reason": "None (100% Passed)"},
-    {"name": "customers", "raw": 60000, "curated": 55050, "bad": 4950, "pass_rate": 91.75, "stage": "Domain Boundaries", "top_reason": "Credit score out of bounds (<300 or >850) / Invalid email"},
-    {"name": "accounts", "raw": 95000, "curated": 87177, "bad": 7823, "pass_rate": 91.77, "stage": "FK: customers & branches", "top_reason": "Customer ID not in curated customers / Unapproved status"},
-    {"name": "transactions", "raw": 2000000, "curated": 1835551, "bad": 164449, "pass_rate": 91.78, "stage": "Streaming Integrity & FK", "top_reason": "Account ID not found in curated accounts / Zero amount"},
-    {"name": "loans", "raw": 22000, "curated": 20137, "bad": 1863, "pass_rate": 91.53, "stage": "FK: customers", "top_reason": "Customer ID not in curated customers / Interest rate out of bounds"},
-    {"name": "loan_payments", "raw": 600000, "curated": 549015, "bad": 50985, "pass_rate": 91.50, "stage": "Accounting Reconciliation", "top_reason": "Principal + Interest != Total Amount (> $0.05 tolerance)"},
-    {"name": "cards", "raw": 65000, "curated": 54643, "bad": 10357, "pass_rate": 84.07, "stage": "Dual FK: customer & account", "top_reason": "Orphan account / Expiry date precedes issue date"},
-    {"name": "card_transactions", "raw": 3000000, "curated": 2521980, "bad": 478020, "pass_rate": 84.07, "stage": "Streaming Fraud & FK", "top_reason": "Card ID not found in curated cards / Negative transaction amount"},
-    {"name": "support_tickets", "raw": 25000, "curated": 22927, "bad": 2073, "pass_rate": 91.71, "stage": "Chronology & FK", "top_reason": "Resolved date earlier than opened date / Satisfaction score out of bounds"}
+import utils.config as app_config
+
+DATASET_SPECS = [
+    ("branches", "Master Lookup"),
+    ("employees", "FK: branches"),
+    ("customers", "Domain Boundaries"),
+    ("accounts", "FK: customers & branches"),
+    ("transactions", "Integrity & FK: accounts"),
+    ("loans", "FK: customers"),
+    ("loan_payments", "Accounting Reconciliation"),
+    ("cards", "Dual FK: customer & account"),
+    ("card_transactions", "Integrity & FK: cards"),
+    ("support_tickets", "Chronology & FK"),
 ]
 
-TOTAL_RAW = sum(d["raw"] for d in AUDIT_DATASETS)
-TOTAL_CURATED = sum(d["curated"] for d in AUDIT_DATASETS)
-TOTAL_BAD = sum(d["bad"] for d in AUDIT_DATASETS)
-OVERALL_PASS_RATE = round((TOTAL_CURATED / TOTAL_RAW) * 100, 2)
 
-def generate_audit_report_html() -> str:
+def _count_csv_rows(csv_path: str) -> int:
+    """Count data rows (excluding header) in a CSV file without loading it into memory."""
+    if not os.path.exists(csv_path):
+        return 0
+    with open(csv_path, "r", encoding="utf-8", newline="") as f:
+        reader = csv.reader(f)
+        try:
+            next(reader)  # skip header
+        except StopIteration:
+            return 0
+        return sum(1 for _ in reader)
+
+
+def _inspect_bad_csv(csv_path: str) -> Tuple[int, str, Optional[str]]:
+    """Count bad rows and extract the most common rejection_reason and validation_stage."""
+    if not os.path.exists(csv_path):
+        return 0, "None (0 rejected)", None
+
+    reason_counts: Counter = Counter()
+    stage_counts: Counter = Counter()
+    total_bad = 0
+
+    with open(csv_path, "r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            total_bad += 1
+            reason = (row.get("rejection_reason") or "").strip()
+            stage = (row.get("validation_stage") or "").strip()
+            if reason:
+                reason_counts[reason] += 1
+            if stage:
+                stage_counts[stage] += 1
+
+    if total_bad == 0:
+        return 0, "None (0 rejected)", None
+
+    top_reason = reason_counts.most_common(1)[0][0] if reason_counts else "Validation rule violation"
+    top_stage = stage_counts.most_common(1)[0][0] if stage_counts else None
+    return total_bad, top_reason, top_stage
+
+
+def _default_db_conn():
+    """Return a psycopg2 connection if configured and reachable, otherwise None."""
+    if not app_config.validate_db_credentials(raise_on_missing=False):
+        return None
+    try:
+        import psycopg2
+        if app_config.DATABASE_URL:
+            return psycopg2.connect(app_config.DATABASE_URL, connect_timeout=2)
+        return psycopg2.connect(
+            host=app_config.DB_HOST,
+            port=app_config.DB_PORT,
+            dbname=app_config.DB_NAME,
+            user=app_config.DB_USER,
+            password=app_config.DB_PASSWORD,
+            connect_timeout=2,
+        )
+    except Exception:
+        return None
+
+
+def compute_audit_metrics(
+    curated_dir: Optional[str] = None,
+    bad_records_dir: Optional[str] = None,
+    db_conn_fn: Optional[Callable] = None,
+) -> Tuple[List[Dict], str]:
+    """
+    Compute audit metrics from local pipeline CSV outputs, falling back to
+    PostgreSQL table counts if CSVs are not present.
+    """
+    cur_dir = curated_dir or app_config.CURATED_DIR
+    bad_dir = bad_records_dir or app_config.BAD_RECORDS_DIR
+    conn_fn = db_conn_fn or _default_db_conn
+
+    has_csv_outputs = any(
+        os.path.exists(os.path.join(cur_dir, f"{name}.csv"))
+        or os.path.exists(os.path.join(bad_dir, f"{name}_bad.csv"))
+        for name, _ in DATASET_SPECS
+    )
+
+    datasets: List[Dict] = []
+
+    if has_csv_outputs:
+        for name, default_stage in DATASET_SPECS:
+            curated_count = _count_csv_rows(os.path.join(cur_dir, f"{name}.csv"))
+            bad_count, top_reason, detected_stage = _inspect_bad_csv(
+                os.path.join(bad_dir, f"{name}_bad.csv")
+            )
+            raw_count = curated_count + bad_count
+            pass_rate = round((curated_count / raw_count) * 100, 2) if raw_count > 0 else 0.0
+            datasets.append({
+                "name": name,
+                "raw": raw_count,
+                "curated": curated_count,
+                "bad": bad_count,
+                "pass_rate": pass_rate,
+                "stage": detected_stage or default_stage,
+                "top_reason": top_reason,
+            })
+        return datasets, "Pipeline CSV Outputs (data/curated & data/bad_records)"
+
+    conn = conn_fn()
+    if conn is not None:
+        try:
+            cur = conn.cursor()
+            for name, default_stage in DATASET_SPECS:
+                try:
+                    cur.execute(f"SELECT COUNT(*) FROM {name};")
+                    curated_count = int(cur.fetchone()[0])
+                except Exception:
+                    curated_count = 0
+                datasets.append({
+                    "name": name,
+                    "raw": curated_count,
+                    "curated": curated_count,
+                    "bad": 0,
+                    "pass_rate": 100.0 if curated_count > 0 else 0.0,
+                    "stage": default_stage,
+                    "top_reason": "Warehouse count only (DLQ CSVs not mounted)",
+                })
+            cur.close()
+            return datasets, "Live PostgreSQL Warehouse (Curated Counts)"
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    for name, default_stage in DATASET_SPECS:
+        datasets.append({
+            "name": name,
+            "raw": 0,
+            "curated": 0,
+            "bad": 0,
+            "pass_rate": 0.0,
+            "stage": default_stage,
+            "top_reason": "No pipeline output or DB connection available",
+        })
+    return datasets, "No pipeline output or database metrics available"
+
+
+def generate_audit_report_html(
+    curated_dir: Optional[str] = None,
+    bad_records_dir: Optional[str] = None,
+    db_conn_fn: Optional[Callable] = None,
+) -> str:
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-    
+    datasets, metrics_source = compute_audit_metrics(
+        curated_dir=curated_dir,
+        bad_records_dir=bad_records_dir,
+        db_conn_fn=db_conn_fn,
+    )
+
+    total_raw = sum(d["raw"] for d in datasets)
+    total_curated = sum(d["curated"] for d in datasets)
+    total_bad = sum(d["bad"] for d in datasets)
+    overall_pass_rate = round((total_curated / total_raw) * 100, 2) if total_raw > 0 else 0.0
+
     rows_html = ""
-    for d in AUDIT_DATASETS:
+    for d in datasets:
         bar_color = "#2B8A3E" if d["pass_rate"] >= 90 else "#D97706"
         rows_html += f"""
         <tr>
@@ -49,10 +208,16 @@ def generate_audit_report_html() -> str:
                     <span style="font-size: 12px; font-weight: 600; color: {bar_color}; min-width: 44px;">{d['pass_rate']}%</span>
                 </div>
             </td>
-            <td style="font-size: 12px; color: #475569;">{d['stage']}</td>
-            <td style="font-size: 12px; color: #64748B;">{d['top_reason']}</td>
+            <td style="font-size: 12px; color: #475569;">{html.escape(d['stage'])}</td>
+            <td style="font-size: 12px; color: #64748B;">{html.escape(d['top_reason'])}</td>
         </tr>
         """
+
+    subtitle = (
+        f"Verification metrics, rejection root cause analysis, and referential constraints across {total_raw:,} records."
+        if total_raw > 0
+        else "No pipeline output or database metrics found yet. Run the ETL pipeline or connect PostgreSQL to populate this report."
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -296,7 +461,7 @@ def generate_audit_report_html() -> str:
     <div class="main-container">
         <div class="page-header">
             <h1>Data Quality & Dead Letter Queue (DLQ) Audit Report</h1>
-            <p>Verification metrics, rejection root cause analysis, and referential constraints across 5,868,950 banking records.</p>
+            <p>{subtitle}</p>
         </div>
 
         <!-- Synthetic Demo Data Notice -->
@@ -311,28 +476,29 @@ def generate_audit_report_html() -> str:
                 </div>
             </div>
             <span style="font-size: 11px; color: #94a3b8; background: rgba(15, 23, 42, 0.6); padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.08); white-space: nowrap;">
-                55 Automated Tests • 41 DQ Validators
+                Generated {now_str}
             </span>
+        </div>
 
         <div class="kpi-row">
             <div class="kpi-box">
                 <div class="kpi-box-label">Total Ingested Records</div>
-                <div class="kpi-box-val">{TOTAL_RAW:,}</div>
+                <div class="kpi-box-val">{total_raw:,}</div>
                 <div class="kpi-box-sub">10 Relational Datasets</div>
             </div>
             <div class="kpi-box">
                 <div class="kpi-box-label">Curated Clean Records</div>
-                <div class="kpi-box-val" style="color: var(--green);">{TOTAL_CURATED:,}</div>
+                <div class="kpi-box-val" style="color: var(--green);">{total_curated:,}</div>
                 <div class="kpi-box-sub">Loaded to Warehouse</div>
             </div>
             <div class="kpi-box">
                 <div class="kpi-box-label">Quarantined (DLQ)</div>
-                <div class="kpi-box-val" style="color: var(--red-primary);">{TOTAL_BAD:,}</div>
+                <div class="kpi-box-val" style="color: var(--red-primary);">{total_bad:,}</div>
                 <div class="kpi-box-sub">Isolated with Reason</div>
             </div>
             <div class="kpi-box">
                 <div class="kpi-box-label">Overall Pass Rate</div>
-                <div class="kpi-box-val">{OVERALL_PASS_RATE}%</div>
+                <div class="kpi-box-val">{overall_pass_rate}%</div>
                 <div class="kpi-box-sub">Data Quality Integrity</div>
             </div>
         </div>
@@ -340,7 +506,7 @@ def generate_audit_report_html() -> str:
         <div class="table-card">
             <div class="table-card-head">
                 <h2>Entity-Level Data Quality & Quarantine Breakdown</h2>
-                <span class="badge-verified" title="41 Data Quality Validators out of 55 Total Pytests">41 Data Quality Rules (55 Pytests Verified)</span>
+                <span class="badge-verified">Source: {metrics_source}</span>
             </div>
             <div style="overflow-x: auto;">
                 <table>
@@ -369,15 +535,15 @@ def generate_audit_report_html() -> str:
                     <li><strong>rejection_reason:</strong> Explicit business logic failure reason (e.g., Credit score out of bounds, Orphan customer FK).</li>
                     <li><strong>validation_stage:</strong> Identifies failing stage (Schema Integrity, Primary Key, Domain Boundary, Accounting Reconciliation).</li>
                     <li><strong>processed_at:</strong> UTC execution timestamp documenting batch origin.</li>
-                    <li><strong>Storage:</strong> Isolated in AWS S3 at <code>s3://ledgerflow-banking-511492912610/quarantine/</code>.</li>
+                    <li><strong>Storage:</strong> Isolated locally in <code>data/bad_records/</code> (and optionally uploaded to S3 <code>quarantine/</code>).</li>
                 </ul>
             </div>
             <div class="info-card">
-                <h3>Enterprise Security & Compliance</h3>
+                <h3>Security & Load Behavior</h3>
                 <ul>
-                    <li><strong>AWS SSM Parameter Store:</strong> Decryption keys fetched dynamically via KMS-encrypted <code>SecureString</code>.</li>
-                    <li><strong>AES-256 Encrypted Ingestion:</strong> Raw payloads protected using password-protected ZIP archives.</li>
-                    <li><strong>Zero Data Loss:</strong> Corrupted or non-compliant records quarantined rather than silently discarded.</li>
+                    <li><strong>AWS SSM Parameter Store:</strong> Decryption keys fetched via KMS-encrypted <code>SecureString</code> when AWS SSM is configured.</li>
+                    <li><strong>AES-256 Encrypted Ingestion:</strong> Encrypted ZIP archives decrypted in memory in <code>cloud_aws/secure_ingest.py</code> (currently covering <code>branches</code> and <code>customers</code>).</li>
+                    <li><strong>Audited Quarantining:</strong> Invalid records are routed to <code>*_bad.csv</code> with rejection metadata rather than silently discarded.</li>
                     <li><strong>Topological Order:</strong> Dependencies resolved strictly from master branches down to transaction ledgers.</li>
                 </ul>
             </div>
@@ -386,6 +552,7 @@ def generate_audit_report_html() -> str:
 </body>
 </html>
 """
+
 
 if __name__ == "__main__":
     os.makedirs("docs", exist_ok=True)

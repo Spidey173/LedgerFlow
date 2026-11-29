@@ -1,10 +1,11 @@
 """
-Apache Flink (PyFlink) Real-Time Transaction Stream Processing Job
-------------------------------------------------------------------
-Processes banking & card transaction streams in real-time with:
-1. Tumbling & Sliding Window aggregation (5-minute sliding windows).
-2. Stateful Anomaly & Velocity Fraud Detection (e.g. > $10,000 threshold or velocity spikes).
-3. Streaming Sink directly into PostgreSQL (or S3 Parquet).
+Local Stream-Processing Reference Simulation (Flink-style Rule Logic)
+---------------------------------------------------------------------
+Note: Local Python simulation / reference implementation only (does NOT
+require or invoke an Apache Flink / PyFlink runtime).
+Demonstrates:
+1. Threshold-based anomaly heuristics (>= $10,000 or <= $0.00).
+2. Exact Decimal monetary parsing without float64 drift.
 """
 
 import os
@@ -65,10 +66,9 @@ def run_flink_stream_simulation(batch_size: int = 50):
     and emitting enriched/flagged transactions into the database or sink.
     """
     logger.info("=" * 65)
-    logger.info("STARTING APACHE FLINK REAL-TIME TRANSACTION STREAM PROCESSOR")
+    logger.info("STARTING LOCAL STREAM-PROCESSING SIMULATION (REFERENCE)")
     logger.info("=" * 65)
-    logger.info("Engine        : Apache Flink (Stateful Stream Processing)")
-    logger.info("Windowing     : 5-minute sliding window")
+    logger.info("Mode          : Local Python Simulation (no Flink cluster)")
     logger.info(f"Target DB     : {DB_HOST}:{DB_PORT}/{DB_NAME}")
 
     # Simulated micro-batch of streaming events

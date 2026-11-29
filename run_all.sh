@@ -65,7 +65,7 @@ for arg in "$@"; do
             echo ""
             echo "Options:"
             echo "  --secure         Execute AES-256 Protected ZIP Ingestion with AWS SSM & Postgres Load"
-            echo "  --aws            Execute AWS S3 Ingestion & Glue ETL Pipeline"
+            echo "  --aws            Execute S3 Upload & Local S3/Stream Reference Simulation"
             echo "  --api            Start FastAPI server after pipeline execution"
             echo "  --test-only      Run pytest test suite only"
             echo "  --pipeline-only  Run 10-dataset ETL pipeline only without tests"
@@ -97,18 +97,18 @@ if [ "${RUN_SECURE}" = true ]; then
     exit 0
 fi
 
-# Branch: If --aws is specified, execute the AWS Cloud Pipeline
+# Branch: If --aws is specified, execute the AWS S3 & local reference pipeline
 if [ "${RUN_AWS}" = true ]; then
-    echo -e "\n${BOLD}${CYAN}[AWS Cloud Pipeline] Executing S3 Ingestion, Glue ETL, and Lakehouse Processing...${RESET}"
+    echo -e "\n${BOLD}${CYAN}[AWS S3 Pipeline] Executing S3 Upload & Local Reference Simulation...${RESET}"
     ${PYTHON_BIN} cloud_aws/run_cloud_pipeline.py --flink
     echo -e "\n${BOLD}${GREEN}====================================================================${RESET}"
-    echo -e "${BOLD}${GREEN}   AWS CLOUD PIPELINE COMPLETED SUCCESSFULLY!                       ${RESET}"
+    echo -e "${BOLD}${GREEN}   AWS S3 REFERENCE PIPELINE COMPLETED SUCCESSFULLY!                ${RESET}"
     echo -e "${BOLD}${GREEN}====================================================================${RESET}"
     echo -e "• S3 Data Lake (Bronze):  ${GREEN}s3://${S3_BUCKET_NAME:-ledgerflow-banking-511492912610}/bronze/raw/${RESET}"
     echo -e "• S3 Curated (Silver)  :  ${GREEN}s3://${S3_BUCKET_NAME:-ledgerflow-banking-511492912610}/silver/curated/${RESET}"
     echo -e "• S3 Quarantined (DLQ) :  ${YELLOW}s3://${S3_BUCKET_NAME:-ledgerflow-banking-511492912610}/quarantine/${RESET}"
-    echo -e "• Distributed Engine   :  ${GREEN}AWS Glue (PySpark)${RESET}"
-    echo -e "• Streaming Engine     :  ${GREEN}Apache Flink (Transaction Velocity / Fraud Checks)${RESET}"
+    echo -e "• Batch Simulation     :  ${GREEN}Local pandas/boto3 S3 ETL reference${RESET}"
+    echo -e "• Stream Simulation    :  ${GREEN}Local Python stream simulation${RESET}"
     exit 0
 fi
 

@@ -240,7 +240,7 @@
     <div class="main-container">
         <div class="page-header">
             <h1>Data Quality & Dead Letter Queue (DLQ) Audit Report</h1>
-            <p>Verification metrics, rejection root cause analysis, and referential constraints across 5,868,950 banking records.</p>
+            <p>Verification metrics, rejection root cause analysis, and referential constraints across 5,868,950 records.</p>
         </div>
 
         <!-- Synthetic Demo Data Notice -->
@@ -255,8 +255,9 @@
                 </div>
             </div>
             <span style="font-size: 11px; color: #94a3b8; background: rgba(15, 23, 42, 0.6); padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.08); white-space: nowrap;">
-                55 Automated Tests • 41 DQ Validators
+                Generated 2026-11-29 14:10:04 UTC
             </span>
+        </div>
 
         <div class="kpi-row">
             <div class="kpi-box">
@@ -284,7 +285,7 @@
         <div class="table-card">
             <div class="table-card-head">
                 <h2>Entity-Level Data Quality & Quarantine Breakdown</h2>
-                <span class="badge-verified" title="41 Data Quality Validators out of 55 Total Pytests">41 Data Quality Rules (55 Pytests Verified)</span>
+                <span class="badge-verified">Source: Pipeline CSV Outputs (data/curated & data/bad_records)</span>
             </div>
             <div style="overflow-x: auto;">
                 <table>
@@ -315,7 +316,7 @@
                 </div>
             </td>
             <td style="font-size: 12px; color: #475569;">Master Lookup</td>
-            <td style="font-size: 12px; color: #64748B;">None (100% Passed)</td>
+            <td style="font-size: 12px; color: #64748B;">None (0 rejected)</td>
         </tr>
         
         <tr>
@@ -332,7 +333,7 @@
                 </div>
             </td>
             <td style="font-size: 12px; color: #475569;">FK: branches</td>
-            <td style="font-size: 12px; color: #64748B;">None (100% Passed)</td>
+            <td style="font-size: 12px; color: #64748B;">None (0 rejected)</td>
         </tr>
         
         <tr>
@@ -348,8 +349,8 @@
                     <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.75%</span>
                 </div>
             </td>
-            <td style="font-size: 12px; color: #475569;">Domain Boundaries</td>
-            <td style="font-size: 12px; color: #64748B;">Credit score out of bounds (<300 or >850) / Invalid email</td>
+            <td style="font-size: 12px; color: #475569;">Domain Boundary Check</td>
+            <td style="font-size: 12px; color: #64748B;">Invalid Credit Score (897)</td>
         </tr>
         
         <tr>
@@ -365,8 +366,8 @@
                     <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.77%</span>
                 </div>
             </td>
-            <td style="font-size: 12px; color: #475569;">FK: customers & branches</td>
-            <td style="font-size: 12px; color: #64748B;">Customer ID not in curated customers / Unapproved status</td>
+            <td style="font-size: 12px; color: #475569;">Referential Integrity</td>
+            <td style="font-size: 12px; color: #64748B;">Customer ID 42565 not found in Curated Customers</td>
         </tr>
         
         <tr>
@@ -382,8 +383,8 @@
                     <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.78%</span>
                 </div>
             </td>
-            <td style="font-size: 12px; color: #475569;">Streaming Integrity & FK</td>
-            <td style="font-size: 12px; color: #64748B;">Account ID not found in curated accounts / Zero amount</td>
+            <td style="font-size: 12px; color: #475569;">Referential Integrity</td>
+            <td style="font-size: 12px; color: #64748B;">Account ID 53608 not found in Curated Accounts</td>
         </tr>
         
         <tr>
@@ -399,8 +400,8 @@
                     <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.53%</span>
                 </div>
             </td>
-            <td style="font-size: 12px; color: #475569;">FK: customers</td>
-            <td style="font-size: 12px; color: #64748B;">Customer ID not in curated customers / Interest rate out of bounds</td>
+            <td style="font-size: 12px; color: #475569;">Referential Integrity</td>
+            <td style="font-size: 12px; color: #64748B;">Customer ID 54045 not found in Curated Customers</td>
         </tr>
         
         <tr>
@@ -416,8 +417,8 @@
                     <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.5%</span>
                 </div>
             </td>
-            <td style="font-size: 12px; color: #475569;">Accounting Reconciliation</td>
-            <td style="font-size: 12px; color: #64748B;">Principal + Interest != Total Amount (> $0.05 tolerance)</td>
+            <td style="font-size: 12px; color: #475569;">Referential Integrity</td>
+            <td style="font-size: 12px; color: #64748B;">Loan ID 21750 not found in Curated Loans</td>
         </tr>
         
         <tr>
@@ -433,8 +434,8 @@
                     <span style="font-size: 12px; font-weight: 600; color: #D97706; min-width: 44px;">84.07%</span>
                 </div>
             </td>
-            <td style="font-size: 12px; color: #475569;">Dual FK: customer & account</td>
-            <td style="font-size: 12px; color: #64748B;">Orphan account / Expiry date precedes issue date</td>
+            <td style="font-size: 12px; color: #475569;">Referential Integrity</td>
+            <td style="font-size: 12px; color: #64748B;">Customer ID 50129 not found in Curated Customers</td>
         </tr>
         
         <tr>
@@ -450,8 +451,8 @@
                     <span style="font-size: 12px; font-weight: 600; color: #D97706; min-width: 44px;">84.07%</span>
                 </div>
             </td>
-            <td style="font-size: 12px; color: #475569;">Streaming Fraud & FK</td>
-            <td style="font-size: 12px; color: #64748B;">Card ID not found in curated cards / Negative transaction amount</td>
+            <td style="font-size: 12px; color: #475569;">Referential Integrity</td>
+            <td style="font-size: 12px; color: #64748B;">Card ID 14504 not found in Curated Cards</td>
         </tr>
         
         <tr>
@@ -467,8 +468,8 @@
                     <span style="font-size: 12px; font-weight: 600; color: #2B8A3E; min-width: 44px;">91.71%</span>
                 </div>
             </td>
-            <td style="font-size: 12px; color: #475569;">Chronology & FK</td>
-            <td style="font-size: 12px; color: #64748B;">Resolved date earlier than opened date / Satisfaction score out of bounds</td>
+            <td style="font-size: 12px; color: #475569;">Referential Integrity</td>
+            <td style="font-size: 12px; color: #64748B;">Customer ID 32947 not found in Curated Customers</td>
         </tr>
         
                     </tbody>
@@ -483,15 +484,15 @@
                     <li><strong>rejection_reason:</strong> Explicit business logic failure reason (e.g., Credit score out of bounds, Orphan customer FK).</li>
                     <li><strong>validation_stage:</strong> Identifies failing stage (Schema Integrity, Primary Key, Domain Boundary, Accounting Reconciliation).</li>
                     <li><strong>processed_at:</strong> UTC execution timestamp documenting batch origin.</li>
-                    <li><strong>Storage:</strong> Isolated in AWS S3 at <code>s3://ledgerflow-banking-511492912610/quarantine/</code>.</li>
+                    <li><strong>Storage:</strong> Isolated locally in <code>data/bad_records/</code> (and optionally uploaded to S3 <code>quarantine/</code>).</li>
                 </ul>
             </div>
             <div class="info-card">
-                <h3>Enterprise Security & Compliance</h3>
+                <h3>Security & Load Behavior</h3>
                 <ul>
-                    <li><strong>AWS SSM Parameter Store:</strong> Decryption keys fetched dynamically via KMS-encrypted <code>SecureString</code>.</li>
-                    <li><strong>AES-256 Encrypted Ingestion:</strong> Raw payloads protected using password-protected ZIP archives.</li>
-                    <li><strong>Zero Data Loss:</strong> Corrupted or non-compliant records quarantined rather than silently discarded.</li>
+                    <li><strong>AWS SSM Parameter Store:</strong> Decryption keys fetched via KMS-encrypted <code>SecureString</code> when AWS SSM is configured.</li>
+                    <li><strong>AES-256 Encrypted Ingestion:</strong> Encrypted ZIP archives decrypted in memory in <code>cloud_aws/secure_ingest.py</code> (currently covering <code>branches</code> and <code>customers</code>).</li>
+                    <li><strong>Audited Quarantining:</strong> Invalid records are routed to <code>*_bad.csv</code> with rejection metadata rather than silently discarded.</li>
                     <li><strong>Topological Order:</strong> Dependencies resolved strictly from master branches down to transaction ledgers.</li>
                 </ul>
             </div>

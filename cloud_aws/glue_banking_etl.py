@@ -124,15 +124,16 @@ def load_df_to_postgres(df: pd.DataFrame, table_name: str, truncate_first: bool 
 
 def run_cloud_glue_etl(bucket_name: str = S3_BUCKET_NAME, raw_prefix: str = "bronze/raw"):
     """
-    Simulates / Executes the AWS Glue Banking ETL Job:
-    1. Reads Bronze raw CSVs from S3.
-    2. Performs distributed Data Quality & Referential Integrity validation.
+    Local Reference Simulation of an AWS Glue S3 ETL Job (pandas + boto3):
+    Note: Runs locally with pandas (does NOT use PySpark or AWS Glue runtime).
+    1. Reads Bronze raw CSVs (5 core entities) from S3 into pandas.
+    2. Performs Data Quality & Referential Integrity validation.
     3. Writes Curated records to S3 Silver (s3://bucket/silver/curated/).
     4. Writes Quarantined DLQ records to S3 (s3://bucket/quarantine/).
     5. Loads Curated records into the PostgreSQL Database.
     """
     logger.info("=" * 65)
-    logger.info("AWS GLUE BANKING ETL JOB EXECUTION")
+    logger.info("LOCAL S3 ETL REFERENCE SIMULATION (PANDAS + BOTO3)")
     logger.info("=" * 65)
     logger.info(f"Source S3 Bucket: {bucket_name}")
     logger.info(f"Bronze Prefix   : {raw_prefix}")
@@ -221,7 +222,7 @@ def run_cloud_glue_etl(bucket_name: str = S3_BUCKET_NAME, raw_prefix: str = "bro
             logger.warning(f"Database direct load skipped: {db_err}")
 
     logger.info("\n" + "=" * 65)
-    logger.info("AWS GLUE BANKING ETL JOB COMPLETED SUCCESSFULLY!")
+    logger.info("LOCAL S3 ETL REFERENCE SIMULATION COMPLETED SUCCESSFULLY!")
     logger.info("Artifacts landed in AWS S3 Data Lake:")
     logger.info(f"  • Silver Curated Layer : s3://{bucket_name}/silver/curated/")
     logger.info(f"  • Quarantined DLQ      : s3://{bucket_name}/quarantine/")
