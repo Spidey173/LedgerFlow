@@ -592,7 +592,7 @@ def render_dashboard_html() -> str:
                 <div class="flow-box">
                     <div class="flow-num">Stage 04</div>
                     <div class="flow-name">Data Quality</div>
-                    <div class="flow-detail">41 Data Quality Rules & DLQ (55 Total Tests)</div>
+                    <div class="flow-detail">Schema, FK, Domain &amp; Decimal DLQ</div>
                 </div>
                 <div class="flow-box">
                     <div class="flow-num">Stage 05</div>
@@ -621,7 +621,7 @@ def render_dashboard_html() -> str:
         </section>
 
         <footer class="footer">
-            LedgerFlow Platform • Synthetic Demo Data (5.86M Records) • Built with Python, PostgreSQL, AWS S3, and FastAPI • 55 Automated Pytest Suites Passing
+            LedgerFlow Platform • Synthetic Demo Data (5.86M Records) • Built with Python, PostgreSQL, AWS S3, and FastAPI • Verified via GitHub Actions CI
         </footer>
     </main>
 
