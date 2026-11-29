@@ -1,6 +1,7 @@
-import sys
+import argparse
 import os
-import psycopg2
+import subprocess
+import sys
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -43,6 +44,40 @@ def drop_staging_tables(cursor, tables):
     """Cleans up staging tables."""
     for table in tables:
         cursor.execute(f"DROP TABLE IF EXISTS stg_{table} CASCADE;")
+
+
+def get_git_sha() -> str:
+    """Return current short git SHA from GIT_SHA env var or repository HEAD."""
+    env_sha = os.getenv("GIT_SHA", "").strip()
+    if env_sha:
+        return env_sha[:40]
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()[:40]
+    except Exception:
+        return "unknown"
+
+
+def record_pipeline_run(cursor, dataset_size: int) -> None:
+    """Persist loader run metadata (timestamp, loaded row count, git SHA) in PostgreSQL."""
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pipeline_runs (
+            run_id SERIAL PRIMARY KEY,
+            run_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            dataset_size BIGINT NOT NULL,
+            git_sha VARCHAR(40)
+        );
+        """
+    )
+    cursor.execute(
+        "INSERT INTO pipeline_runs (dataset_size, git_sha) VALUES (%s, %s);",
+        (dataset_size, get_git_sha()),
+    )
 
 def atomic_swap_tables(cursor, tables, use_truncate: bool = False):
     """
@@ -166,6 +201,7 @@ def load_all_curated_data(staged: bool = True, use_truncate: bool = False, vacuu
             # Atomically swap staging data into live tables
             atomic_swap_tables(cursor, tables, use_truncate=use_truncate)
             drop_staging_tables(cursor, tables)
+            record_pipeline_run(cursor, sum(staging_counts.values()))
         else:
             # Direct load fallback if staging is disabled
             for table in reversed(tables):
@@ -173,8 +209,12 @@ def load_all_curated_data(staged: bool = True, use_truncate: bool = False, vacuu
                     cursor.execute(f"TRUNCATE TABLE {table} CASCADE;")
                 else:
                     cursor.execute(f"DELETE FROM {table};")
+            direct_total = 0
             for table, path in load_plan:
                 copy_csv_to_table(cursor, table, path)
+                cursor.execute(f"SELECT COUNT(*) FROM {table};")
+                direct_total += cursor.fetchone()[0]
+            record_pipeline_run(cursor, direct_total)
 
         conn.commit()
         logger.info("Warehouse refresh committed successfully! All 10 tables updated.")
@@ -213,6 +253,46 @@ def load_all_curated_data(staged: bool = True, use_truncate: bool = False, vacuu
         cursor.close()
         conn.close()
 
+def refresh_analytics_marts():
+    """Execute sql/analytics/create_analytics_tables.sql to materialize analytical marts."""
+    sql_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "sql",
+        "analytics",
+        "create_analytics_tables.sql",
+    )
+    if not os.path.exists(sql_path):
+        raise FileNotFoundError(f"Analytics SQL not found at {sql_path}")
+    logger.info("Materializing analytical marts (customer_360, monthly summaries)...")
+    conn = get_connection()
+    conn.autocommit = False
+    try:
+        with open(sql_path, "r", encoding="utf-8") as f:
+            sql_text = f.read()
+        with conn.cursor() as cur:
+            cur.execute(sql_text)
+        conn.commit()
+        logger.info("Analytical marts refreshed successfully.")
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 if __name__ == "__main__":
-    load_all_curated_data()
+    parser = argparse.ArgumentParser(description="Load curated banking CSVs into PostgreSQL.")
+    parser.add_argument("--truncate", action="store_true", help="Use TRUNCATE CASCADE instead of non-blocking DELETE.")
+    parser.add_argument("--no-staged", action="store_true", help="Load directly without stg_* staging tables.")
+    parser.add_argument("--no-vacuum", action="store_true", help="Skip post-load VACUUM ANALYZE.")
+    parser.add_argument("--analytics", action="store_true", help="Materialize analytical marts after warehouse load.")
+    args = parser.parse_args()
+
+    load_all_curated_data(
+        staged=not args.no_staged,
+        use_truncate=args.truncate,
+        vacuum_analyze=not args.no_vacuum,
+    )
+    if args.analytics:
+        refresh_analytics_marts()
 

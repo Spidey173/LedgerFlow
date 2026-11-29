@@ -10,17 +10,13 @@ Demonstrates:
 
 import os
 import sys
-import json
 from datetime import datetime, timezone
 from decimal import Decimal
 
 # Add project root to sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils.config import (
-    DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD,
-    AWS_DEFAULT_REGION, S3_BUCKET_NAME
-)
+from utils.config import DB_HOST, DB_PORT, DB_NAME
 from utils.logger import get_logger
 from utils.money import quantize_money
 
@@ -39,8 +35,7 @@ def process_transaction_event(event: dict) -> dict:
     amount = quantize_money(event.get("amount", "0.00"))
     if amount is None:
         amount = ZERO_MONEY
-    channel = event.get("channel", "Online Banking")
-    
+
     is_anomaly = False
     flag_reason = "NORMAL"
 
@@ -80,7 +75,7 @@ def run_flink_stream_simulation(batch_size: int = 50):
         {"transaction_id": 105, "account_id": 1005, "amount": "950.00", "channel": "Mobile App", "type": "Deposit"},
     ]
 
-    logger.info(f"Consuming streaming transaction events (simulated Kafka/Kinesis stream)...")
+    logger.info("Consuming streaming transaction events (simulated Kafka/Kinesis stream)...")
     clean_events = []
     flagged_events = []
 

@@ -15,7 +15,6 @@ import boto3
 from botocore.exceptions import ClientError
 import pyzipper
 import pandas as pd
-from datetime import datetime
 
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -26,11 +25,6 @@ from utils.config import (
     AWS_SECRET_ACCESS_KEY,
     AWS_DEFAULT_REGION,
     S3_BUCKET_NAME,
-    DB_HOST,
-    DB_PORT,
-    DB_NAME,
-    DB_USER,
-    DB_PASSWORD,
     ZIP_DECRYPTION_PASSWORD,
 )
 from utils.logger import get_logger
@@ -102,7 +96,7 @@ def get_ssm_zip_password(param_name: str = SSM_PARAM_NAME) -> str:
         if ZIP_DECRYPTION_PASSWORD:
             logger.info("Using ZIP_DECRYPTION_PASSWORD from environment.")
             return ZIP_DECRYPTION_PASSWORD
-        logger.error(f"Failed to fetch parameter from SSM and no ZIP_DECRYPTION_PASSWORD provided.")
+        logger.error("Failed to fetch parameter from SSM and no ZIP_DECRYPTION_PASSWORD provided.")
         raise ValueError(
             f"Missing required decryption secret. Provide SSM parameter '{param_name}' "
             "or set ZIP_DECRYPTION_PASSWORD in your environment."

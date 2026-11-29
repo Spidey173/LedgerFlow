@@ -7,4 +7,6 @@ PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from scripts.api import app
+from scripts.api import app  # noqa: E402
+
+__all__ = ["app"]

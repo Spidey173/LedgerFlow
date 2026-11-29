@@ -37,16 +37,16 @@ except ImportError:
     EmptyOperator = None
 
 # Import pipeline runner functions
-from scripts.process_branches import run_branches_pipeline
-from scripts.process_employees import run_employees_pipeline
-from scripts.process_customers import run_customers_pipeline
-from scripts.process_accounts import run_accounts_pipeline
-from scripts.process_transactions import run_transactions_pipeline
-from scripts.process_loans import run_loans_pipeline
-from scripts.process_loan_payments import run_loan_payments_pipeline
-from scripts.process_cards import run_cards_pipeline
-from scripts.process_card_transactions import run_card_transactions_pipeline
-from scripts.process_support_tickets import run_support_tickets_pipeline
+from scripts.process_branches import run_branches_pipeline  # noqa: E402
+from scripts.process_employees import run_employees_pipeline  # noqa: E402
+from scripts.process_customers import run_customers_pipeline  # noqa: E402
+from scripts.process_accounts import run_accounts_pipeline  # noqa: E402
+from scripts.process_transactions import run_transactions_pipeline  # noqa: E402
+from scripts.process_loans import run_loans_pipeline  # noqa: E402
+from scripts.process_loan_payments import run_loan_payments_pipeline  # noqa: E402
+from scripts.process_cards import run_cards_pipeline  # noqa: E402
+from scripts.process_card_transactions import run_card_transactions_pipeline  # noqa: E402
+from scripts.process_support_tickets import run_support_tickets_pipeline  # noqa: E402
 
 default_args = {
     "owner": "data_engineering",

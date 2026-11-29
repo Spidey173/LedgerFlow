@@ -18,7 +18,9 @@ services:
       retries: 5
 
   api:
-    build: .
+    build:
+      context: .
+      target: api
     container_name: bank_api
     depends_on:
       postgres:
@@ -33,14 +35,35 @@ services:
       API_AUTH_ENABLED: ${API_AUTH_ENABLED:-true}
       API_KEYS: "${API_KEYS:?Error: API_KEYS must be provided when API_AUTH_ENABLED is true}"
       DEMO_MODE: ${DEMO_MODE:-false}
+    volumes:
+      - ./data:/app/data:ro
+      - ./logs:/app/logs:ro
     ports:
-      - "8000:8000"
+      - "${API_PORT:-8000}:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  etl:
+    build:
+      context: .
+      target: etl
+    profiles: ["etl"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-bank_dwh}
+      DB_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Error: POSTGRES_PASSWORD must be provided}"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
 
 volumes:
   postgres_data:

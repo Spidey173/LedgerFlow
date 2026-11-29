@@ -2,19 +2,16 @@ from fastapi import FastAPI, HTTPException, Query, Request, Depends, status, Sec
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from typing import List, Optional, Dict, Any
-import sys
+from typing import Optional
 import os
 
 try:
-    import psycopg2
     from psycopg2.extras import RealDictCursor
-    PSYCOPG2_AVAILABLE = True
 except ImportError:
-    PSYCOPG2_AVAILABLE = False
+    RealDictCursor = None
 
 import utils.config as app_config
-from utils.db import try_pg_connection
+from utils.db import PSYCOPG2_AVAILABLE, try_pg_connection
 from utils.logger import get_logger
 from scripts.dashboard_view import render_dashboard_html
 from scripts.generate_audit_report import generate_audit_report_html
@@ -267,6 +264,7 @@ def readiness_check():
     conn = get_db()
     db_connected = False
     table_counts = {}
+    pipeline_run = None
     if conn:
         try:
             cur = conn.cursor()
@@ -275,9 +273,27 @@ def readiness_check():
             for tbl in ["customers", "accounts", "transactions"]:
                 try:
                     cur.execute(f"SELECT COUNT(*) FROM {tbl};")
-                    table_counts[tbl] = cur.fetchone()["count"]
+                    row = cur.fetchone()
+                    table_counts[tbl] = row["count"] if isinstance(row, dict) else row[0]
                 except Exception:
                     pass
+            try:
+                cur.execute(
+                    "SELECT run_timestamp, dataset_size, git_sha "
+                    "FROM pipeline_runs ORDER BY run_id DESC LIMIT 1;"
+                )
+                run_row = cur.fetchone()
+                if run_row:
+                    ts = run_row["run_timestamp"] if isinstance(run_row, dict) else run_row[0]
+                    size = run_row["dataset_size"] if isinstance(run_row, dict) else run_row[1]
+                    sha = run_row["git_sha"] if isinstance(run_row, dict) else run_row[2]
+                    pipeline_run = {
+                        "timestamp": ts.isoformat() if hasattr(ts, "isoformat") else str(ts),
+                        "dataset_size": int(size),
+                        "git_sha": sha,
+                    }
+            except Exception:
+                pass
             cur.close()
             conn.close()
         except Exception:
@@ -298,6 +314,7 @@ def readiness_check():
         "database_connected": db_connected,
         "mode": "live_warehouse" if db_connected else ("demo_mode" if app_config.DEMO_MODE else "disconnected"),
         "table_counts": table_counts,
+        "pipeline_run": pipeline_run,
         "latest_pipeline_run": latest_summary,
         "cloud_lakehouse": {
             "provider": "AWS",
@@ -393,7 +410,7 @@ def get_customer_detail(
     if not cust:
         raise HTTPException(status_code=404, detail=f"Customer #{customer_id} not found in demo data.")
     accs = [a for a in DEMO_ACCOUNTS if a["customer_id"] == cust["customer_id"]]
-    lns = [l for l in DEMO_LOANS if l["customer_id"] == cust["customer_id"]]
+    lns = [loan for loan in DEMO_LOANS if loan["customer_id"] == cust["customer_id"]]
     crds = [cd for cd in DEMO_CARDS if cd["customer_id"] == cust["customer_id"]]
     c360 = next((c for c in DEMO_C360 if c["customer_id"] == cust["customer_id"]), None)
 
@@ -514,9 +531,9 @@ def get_loans(
 
     filtered = DEMO_LOANS
     if customer_id:
-        filtered = [l for l in filtered if l["customer_id"] == customer_id]
+        filtered = [loan for loan in filtered if loan["customer_id"] == customer_id]
     if status:
-        filtered = [l for l in filtered if l["status"].lower() == status.lower()]
+        filtered = [loan for loan in filtered if loan["status"].lower() == status.lower()]
     sliced = filtered[offset : offset + limit]
     return {"total": len(sliced), "data": sliced, "source": "demo_mode_cache", "limit": limit, "offset": offset}
 

@@ -1,146 +1,191 @@
 # 🏦 LedgerFlow — Banking Data Pipeline & Analytical Warehouse
 
 [![CI Pipeline](https://github.com/Spidey173/LedgerFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/Spidey173/LedgerFlow/actions/workflows/ci.yml)
-[![Database](https://img.shields.io/badge/Database-PostgreSQL%2016-blue?style=flat-square&logo=postgresql&logoColor=white)](sql/schema/create_tables.sql)
-[![Python](https://img.shields.io/badge/Python-3.11+-yellow?style=flat-square&logo=python&logoColor=white)](https://python.org)
-[![AWS S3](https://img.shields.io/badge/AWS-S3%20Storage-orange?style=flat-square&logo=amazons3&logoColor=white)](cloud_aws/s3_uploader.py)
-[![Security](https://img.shields.io/badge/Security-KMS%20SecureString-FF9900?style=flat-square&logo=amazonaws&logoColor=white)](cloud_aws/secure_ingest.py)
-[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white)](docker-compose.yml)
+
+**LedgerFlow** validates 10 relational banking datasets in topological order, enforcing exact `decimal.Decimal` monetary arithmetic and routing malformed rows to an audited Dead Letter Queue (DLQ).  
+Clean rows bulk-load into PostgreSQL 16 via `COPY` into `stg_*` staging tables with single-transaction swaps and `pipeline_runs` lineage tracking.  
+A FastAPI service exposes RBAC-protected REST endpoints, live `/health` and `/health/ready` DB probes, a dynamic DLQ audit report, and an executive dashboard.
 
 🔗 **[Live Executive Dashboard](https://ledgerflow17.vercel.app/)** | 📑 **[DLQ Audit Report](https://ledgerflow17.vercel.app/audit-report)** | ⚡ **[Swagger API Docs](https://ledgerflow17.vercel.app/docs)** | 📦 **[GitHub Repository](https://github.com/Spidey173/LedgerFlow)**
 
----
-
-## ⚡ At A Glance: Problem, Architecture & Scope
-
-| Dimension | Specification |
-| :--- | :--- |
-| **Problem** | Ingesting multi-million-row financial datasets risks foreign-key dependency deadlocks, unhandled corrupt rows crashing pipeline execution, and plaintext credentials leaking in code. |
-| **Architecture** | 4-tier topological dependency ordering across 10 CSV entities, exact `Decimal` monetary parsing/reconciliation, an audited Dead Letter Queue (`data/bad_records/*_bad.csv`), and bulk **PostgreSQL COPY** loading via `stg_*` staging tables. |
-| **Scope & Boundaries** | **Live / Runnable Stack**: Docker Compose runs **PostgreSQL 16** and the **FastAPI** service (`GET /health`, REST endpoints, executive dashboard, and audit report). The 10-dataset batch ETL and bulk loader run locally via Python (`scripts/run_pipeline.py`, `scripts/load_postgres.py`). **Live UI**: Executive dashboard hosted on Vercel (`DEMO_MODE` preview when DB is absent). |
-| **Test Suite** | Run `pytest -v` (unit tests for data quality, `Decimal` money precision, API security, and staged refresh logic, plus 4 live PostgreSQL integration tests that execute when Postgres is running). |
+<!-- Dashboard Screenshot Placeholder: replace path once screenshot is captured -->
+> ![LedgerFlow Dashboard Preview](docs/dashboard-placeholder.png)
+> *(Dashboard screenshot placeholder — drop your screenshot at `docs/dashboard-placeholder.png`)*
 
 ---
 
-## 🏗️ Architecture Slice: Ingestion DAG & Binary COPY
+## 🏗️ Architecture
 
-```text
-┌─────────────────┐       ┌────────────────────────┐       ┌────────────────────────┐       Valid rows (~5.15M)
-│  AWS S3 Archive │ ────► │ AWS SSM KMS Decryption │ ────► │ 4-Tier Topological DAG │ ──────────────────────────► PostgreSQL 16 (Binary COPY)
-│ (5.86M Encrypted│       │ (In-Memory AES-256)    │       │ (Lookups→Cust→Acc→Tx)  │                             (~42,000 rows/s)
-└─────────────────┘       └────────────────────────┘       └───────────┬────────────┘
-                                                                       │ Malformed rows (720k+)
-                                                                       ▼
-                                                           ┌────────────────────────┐
-                                                           │ S3 Dead Letter Queue   │ ──► Public Audit Report
-                                                           │ (quarantine/*_bad.csv) │     (rejection_reason & stage)
-                                                           └────────────────────────┘
+```mermaid
+flowchart LR
+    GEN["Deterministic Generator<br/>(generate_synthetic_data.py)"] -->|"Raw CSVs + fault_manifest.json"| VAL["Topological Validation & Decimal Checks"]
+    VAL -->|"Valid Rows"| CUR["Curated CSVs (data/curated/)"]
+    VAL -->|"Rejected Rows + Audit Metadata"| DLQ["Dead Letter Queue (data/bad_records/*_bad.csv)"]
+    CUR -->|"PostgreSQL COPY"| STG["Staging Tables (stg_*)"]
+    STG -->|"Advisory Lock + Single-Tx Swap + pipeline_runs"| PG[("PostgreSQL 16 Warehouse")]
+    PG --> API["FastAPI Service (/health, /health/ready, REST API, /docs)"]
+    CUR --> REP["Audit Report Generator (/audit-report)"]
+    DLQ --> REP
+    API --> UI["Executive Dashboard (/)"]
 ```
 
-* **Integrity**: Enforces topological load order across all 10 relational tables and routes invalid records to `data/bad_records/*_bad.csv` with `rejection_reason` and `validation_stage` metadata.
-
 ---
 
-## 🚀 Quickstart
+## 🚀 Quickstart (`make demo`)
+
+Run the full stack on a fresh clone using **only Docker and `make`** (no AWS credentials or host Python packages required):
 
 ```bash
-# 1. Clone repository & setup virtual environment
 git clone https://github.com/Spidey173/LedgerFlow.git
 cd LedgerFlow
-python3 -m venv venv && source venv/bin/activate
-
-# 2. Install runtime & development dependencies
-pip install -r requirements-dev.txt
-
-# 3. Run automated tests
-pytest -v
-
-# 4. Run pipeline in dependency order (requires raw CSVs in data/raw/)
-./run_all.sh
+make demo
 ```
 
----
+`make demo` starts PostgreSQL 16 and FastAPI, generates 50,000 deterministic rows (`--scale 50000 --seed 42` -> 46,000 clean + 4,000 injected faults), runs the 10-dataset pipeline, loads the warehouse + analytical marts, waits for `/health/ready` (`database_connected: true`), and prints:
+- **Dashboard:** `http://localhost:8000/`
+- **Audit Report:** `http://localhost:8000/audit-report`
+- **Swagger Docs:** `http://localhost:8000/docs`
+- **Health Check:** `http://localhost:8000/health/ready`
 
-## 📊 Dataset & Ingestion Breakdown (5.86M Records)
-
-| Dataset | Raw Ingested | Clean Records | Bad Records (DLQ) | Pass Rate | Primary Rejection Reason Caught |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **`branches`** | 150 | 150 | 0 | **100.0%** | Master lookup entity (zero anomalies) |
-| **`employees`** | 1,800 | 1,800 | 0 | **100.0%** | Master lookup entity (zero anomalies) |
-| **`customers`** | 60,000 | 55,050 | 4,950 | **91.75%** | Credit score out of bounds (< 300 or > 850); invalid email |
-| **`accounts`** | 95,000 | 87,177 | 7,823 | **91.77%** | Orphan customer ID; unapproved account status |
-| **`transactions`** | 2,000,000 | 1,835,551 | 164,449 | **91.78%** | Orphan account ID; non-positive transaction amount |
-| **`loans`** | 22,000 | 20,137 | 1,863 | **91.53%** | Interest rate out of bounds; orphan customer ID |
-| **`loan_payments`** | 600,000 | 549,015 | 50,985 | **91.50%** | Principal + Interest != Total amount paid (> $0.05 tolerance) |
-| **`cards`** | 65,000 | 54,643 | 10,357 | **84.07%** | Orphan account ID; expiry date preceding issue date |
-| **`card_transactions`** | 3,000,000 | 2,521,980 | 478,020 | **84.07%** | Orphan card ID; negative transaction amount |
-| **`support_tickets`** | 25,000 | 22,927 | 2,073 | **91.71%** | Resolved date earlier than open date; satisfaction score > 5 |
-| **TOTAL** | **5,868,950** | **5,148,430** | **720,520** | **87.72%** | **Quarantined with audit metadata** |
+*(If ports `5432` or `8000` are already occupied locally, override them: `DEMO_DB_PORT=55432 DEMO_API_PORT=18000 make demo`. Run `make demo-down` to stop containers and remove volumes.)*
 
 ---
 
-## 📚 Appendices & Deep Design Rationale
+## 🧪 Fault-Injection Results
+
+Generated via `python3 scripts/generate_synthetic_data.py --scale 5868950 --seed 42` and verified with `python3 scripts/run_pipeline.py`:
+- **Total raw rows:** `5,868,950` (`5,399,434` clean rows, `469,516` injected faults)
+- **Result:** `469,516` injected = `469,516` caught, `0` false positives across all 10 tables
 
 <details>
-<summary><strong>1. Execution Options (AWS Cloud & Docker)</strong></summary>
+<summary><strong>Expand full 70-rule fault-injection table (Injected / Caught / False Positives)</strong></summary>
 
-- **Encrypted ZIP Ingestion (AWS SSM + `branches` & `customers`)**:
-  ```bash
-  ./run_all.sh --secure
-  ```
-  Packages `branches.csv` and `customers.csv` from `data/raw/` into an AES-256 encrypted ZIP, uploads it to S3, streams the archive back from S3, retrieves the decryption password from AWS SSM Parameter Store (`/ledgerflow/zip_password`), and decrypts/loads those two tables in memory without extracting plaintext CSVs from the downloaded archive.
-- **AWS S3 Upload & Local Reference Simulation**:
-  ```bash
-  ./run_all.sh --aws
-  ```
-  Uploads local raw CSVs to AWS S3 (`s3://.../bronze/raw/`) and runs the local `pandas`/`boto3` S3 ETL simulation (`cloud_aws/glue_banking_etl.py`) plus the local stream-processing simulation (`cloud_aws/flink_transaction_processor.py`).
-- **Docker Compose Stack**:
-  ```bash
-  docker compose up --build -d
-  ```
-  Spins up PostgreSQL 16 (bound to `127.0.0.1`) and FastAPI on `http://localhost:8000` (requires `POSTGRES_PASSWORD` and `API_KEYS` when auth is enabled).
-</details>
+| Table | Fault Type | Validation Stage | Injected | Caught | False Positives |
+| :--- | :--- | :--- | ---: | ---: | ---: |
+| `branches` | `missing_id` | Schema Integrity | 1 | 1 | 0 |
+| `branches` | `duplicate_id` | Primary Key Constraint | 2 | 2 | 0 |
+| `branches` | `missing_name` | Domain Boundary Check | 234 | 234 | 0 |
+| `branches` | `missing_city_or_state` | Domain Boundary Check | 234 | 234 | 0 |
+| `branches` | `invalid_date` | Format Validation | 234 | 234 | 0 |
+| `branches` | `missing_ifsc` | Domain Boundary Check | 234 | 234 | 0 |
+| `employees` | `missing_id` | Schema Integrity | 1 | 1 | 0 |
+| `employees` | `duplicate_id` | Primary Key Constraint | 2 | 2 | 0 |
+| `employees` | `orphan_branch` | Referential Integrity | 469 | 469 | 0 |
+| `employees` | `invalid_role` | Domain Boundary Check | 469 | 469 | 0 |
+| `employees` | `non_positive_salary` | Domain Boundary Check | 469 | 469 | 0 |
+| `employees` | `invalid_date` | Format Validation | 468 | 468 | 0 |
+| `customers` | `missing_id` | Schema Integrity | 1 | 1 | 0 |
+| `customers` | `duplicate_id` | Primary Key Constraint | 2 | 2 | 0 |
+| `customers` | `invalid_email` | Format Validation | 3,912 | 3,912 | 0 |
+| `customers` | `bad_credit_score` | Domain Boundary Check | 3,912 | 3,912 | 0 |
+| `customers` | `non_positive_income` | Domain Boundary Check | 3,911 | 3,911 | 0 |
+| `accounts` | `missing_id` | Schema Integrity | 1 | 1 | 0 |
+| `accounts` | `duplicate_id` | Primary Key Constraint | 2 | 2 | 0 |
+| `accounts` | `orphan_customer` | Referential Integrity | 4,108 | 4,108 | 0 |
+| `accounts` | `negative_balance` | Domain Boundary Check | 4,108 | 4,108 | 0 |
+| `accounts` | `invalid_account_type` | Domain Boundary Check | 4,107 | 4,107 | 0 |
+| `accounts` | `invalid_status` | Domain Boundary Check | 4,107 | 4,107 | 0 |
+| `transactions` | `missing_id` | Schema Integrity | 1 | 1 | 0 |
+| `transactions` | `duplicate_id` | Primary Key Constraint | 2 | 2 | 0 |
+| `transactions` | `orphan_account` | Referential Integrity | 32,866 | 32,866 | 0 |
+| `transactions` | `non_positive_amount` | Domain Boundary Check | 32,866 | 32,866 | 0 |
+| `transactions` | `invalid_txn_type` | Domain Boundary Check | 32,866 | 32,866 | 0 |
+| `transactions` | `invalid_channel` | Domain Boundary Check | 32,865 | 32,865 | 0 |
+| `transactions` | `invalid_date` | Format Validation | 32,865 | 32,865 | 0 |
+| `loans` | `missing_id` | Schema Integrity | 1 | 1 | 0 |
+| `loans` | `duplicate_id` | Primary Key Constraint | 2 | 2 | 0 |
+| `loans` | `orphan_customer` | Referential Integrity | 805 | 805 | 0 |
+| `loans` | `non_positive_amount` | Domain Boundary Check | 805 | 805 | 0 |
+| `loans` | `invalid_interest_rate` | Domain Boundary Check | 805 | 805 | 0 |
+| `loans` | `invalid_term_months` | Domain Boundary Check | 804 | 804 | 0 |
+| `loans` | `invalid_loan_type` | Domain Boundary Check | 804 | 804 | 0 |
+| `loans` | `invalid_status` | Domain Boundary Check | 804 | 804 | 0 |
+| `loans` | `invalid_date` | Format Validation | 804 | 804 | 0 |
+| `loan_payments` | `missing_id` | Schema Integrity | 1 | 1 | 0 |
+| `loan_payments` | `duplicate_id` | Primary Key Constraint | 2 | 2 | 0 |
+| `loan_payments` | `orphan_loan` | Referential Integrity | 9,390 | 9,390 | 0 |
+| `loan_payments` | `non_positive_amount` | Domain Boundary Check | 9,390 | 9,390 | 0 |
+| `loan_payments` | `reconciliation_mismatch` | Accounting Reconciliation | 9,390 | 9,390 | 0 |
+| `loan_payments` | `invalid_late_flag` | Domain Boundary Check | 9,390 | 9,390 | 0 |
+| `loan_payments` | `invalid_date` | Format Validation | 9,389 | 9,389 | 0 |
+| `cards` | `missing_id` | Schema Integrity | 1 | 1 | 0 |
+| `cards` | `duplicate_id` | Primary Key Constraint | 2 | 2 | 0 |
+| `cards` | `orphan_customer` | Referential Integrity | 1,207 | 1,207 | 0 |
+| `cards` | `orphan_account` | Referential Integrity | 1,207 | 1,207 | 0 |
+| `cards` | `invalid_card_type` | Domain Boundary Check | 1,207 | 1,207 | 0 |
+| `cards` | `invalid_status` | Domain Boundary Check | 1,207 | 1,207 | 0 |
+| `cards` | `invalid_date` | Format Validation | 1,207 | 1,207 | 0 |
+| `cards` | `expiry_before_issue` | Chronological Logic | 1,207 | 1,207 | 0 |
+| `cards` | `negative_credit_limit` | Domain Boundary Check | 1,206 | 1,206 | 0 |
+| `card_transactions` | `missing_id` | Schema Integrity | 1 | 1 | 0 |
+| `card_transactions` | `duplicate_id` | Primary Key Constraint | 2 | 2 | 0 |
+| `card_transactions` | `orphan_card` | Referential Integrity | 41,505 | 41,505 | 0 |
+| `card_transactions` | `non_positive_amount` | Domain Boundary Check | 41,505 | 41,505 | 0 |
+| `card_transactions` | `missing_merchant_category` | Domain Boundary Check | 41,505 | 41,505 | 0 |
+| `card_transactions` | `invalid_date` | Format Validation | 41,504 | 41,504 | 0 |
+| `card_transactions` | `invalid_fraud_flag` | Domain Boundary Check | 41,504 | 41,504 | 0 |
+| `support_tickets` | `missing_id` | Schema Integrity | 1 | 1 | 0 |
+| `support_tickets` | `duplicate_id` | Primary Key Constraint | 2 | 2 | 0 |
+| `support_tickets` | `orphan_customer` | Referential Integrity | 939 | 939 | 0 |
+| `support_tickets` | `missing_issue_type` | Domain Boundary Check | 939 | 939 | 0 |
+| `support_tickets` | `invalid_status` | Domain Boundary Check | 939 | 939 | 0 |
+| `support_tickets` | `invalid_date_opened` | Format Validation | 938 | 938 | 0 |
+| `support_tickets` | `resolved_before_opened` | Chronological Logic | 938 | 938 | 0 |
+| `support_tickets` | `invalid_satisfaction_score` | Domain Boundary Check | 938 | 938 | 0 |
+| **TOTAL** | **70 fault rules** | **All stages** | **469,516** | **469,516** | **0** |
 
-<details>
-<summary><strong>2. Configuration & Security Architecture</strong></summary>
-
-- **Zero Hardcoded Credentials**: Passwords and secrets are retrieved from environment variables or AWS SSM KMS SecureString parameters.
-- **RBAC API Guards**:
-  - `read_only`: Access to customer and transaction endpoints.
-  - `analyst`: Access to executive KPI aggregations and Customer 360 views.
-  - `admin`: Administrative configuration and pipeline management.
-- **Log Sanitization**: `SensitiveDataFilter` scrubs authorization tokens, connection URIs, and passwords from console and file outputs.
-- **Query Bounds**: Endpoints enforce strict pagination bounds (`ge=1, le=200`) to prevent memory exhaustion.
-</details>
-
-<details>
-<summary><strong>3. Non-Destructive Staged Refreshes & Concurrency Locks</strong></summary>
-
-- **PostgreSQL Advisory Locks**: Pipeline execution requests an application-level advisory lock (`pg_try_advisory_lock`) to prevent concurrent pipeline workers from corrupting staging tables.
-- **Atomic Staged Swaps**: New feeds are loaded via `COPY` into temporary staging tables (`stg_*`). After staging row-count checks pass, a single PostgreSQL transaction executes `DELETE` + `INSERT` from `stg_*` into the target tables so concurrent `SELECT` readers continue seeing the prior committed snapshot with no empty-table window (and any failure rolls back cleanly).
 </details>
 
 ---
 
-## 🗺️ Roadmap / Local-Only Components
+## ⚡ Benchmark (3-Run Median)
 
-The following modules exist in the repository as local reference implementations or simulations and are **not** started by `docker-compose.yml` or required in the runtime dependencies:
+**Command:** `python3 scripts/benchmark.py --runs 3`
 
-- **Apache Airflow DAG ([dags/banking_pipeline_dag.py](file:///Users/spidey./Downloads/Spidey/Ledgerflow/dags/banking_pipeline_dag.py))**: Reference DAG definition only; requires an external Airflow installation to schedule/run.
-- **Local S3 ETL Simulation ([cloud_aws/glue_banking_etl.py](file:///Users/spidey./Downloads/Spidey/Ledgerflow/cloud_aws/glue_banking_etl.py))**: Local `pandas` + `boto3` reference simulation covering 5 core entities (`branches`, `employees`, `customers`, `accounts`, `transactions`); does not use PySpark or the AWS Glue runtime.
-- **Local Stream Simulation ([cloud_aws/flink_transaction_processor.py](file:///Users/spidey./Downloads/Spidey/Ledgerflow/cloud_aws/flink_transaction_processor.py))**: Local Python simulation of threshold-based transaction anomaly rules over sample events; does not connect to an Apache Flink / PyFlink cluster or Kafka stream.
-- **Incremental Loads, Schema Migrations & Production Observability**: Planned for future iterations (see Known Limitations below).
+- **Machine:** Darwin 27.2.0 (arm64), Apple M1 (8 logical cores), 8 GB RAM, Python 3.14.6
+- **Database:** PostgreSQL 16.16 (Docker container, staged `COPY` + single-tx `DELETE`/`INSERT` swap + `VACUUM ANALYZE`)
+- **Dataset:** 5,868,950 raw rows -> 5,399,434 curated rows + 469,516 DLQ rows
+
+| Run | Read (s) | Validate + Transform (s) | Write CSV (s) | COPY into `stg_*` (s) | Swap (s) | VACUUM (s) | Total (s) | COPY Rate (rows/s) | End-to-End (rows/s) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Run 1 | 3.73 | 28.51 | 8.37 | 4.19 | 70.83 | 2.58 | 118.20 | 1,289,113 | 49,653 |
+| Run 2 | 4.06 | 27.45 | 8.73 | 4.44 | 93.90 | 13.45 | 152.03 | 1,216,917 | 38,603 |
+| Run 3 | 3.81 | 27.06 | 8.47 | 4.50 | 90.66 | 12.10 | 146.59 | 1,200,321 | 40,036 |
+| **Median** | **3.81** | **27.45** | **8.47** | **4.44** | **90.66** | **12.10** | **146.59** | **1,216,917** | **40,036** |
+
+---
+
+## 🛠️ Setup, Test & Lint
+
+```bash
+# 1. Install dependencies (Python 3.11 or 3.12; see .python-version)
+pip install -r requirements-dev.txt
+
+# 2. Run linter and test suite
+make lint          # ruff check .
+pytest -v tests/   # Local without DB: 65 passed, 4 skipped (needs live Postgres)
+```
+
+In CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)), `ruff check .` and unit tests run on **Python 3.11 and 3.12**, and a dedicated **PostgreSQL 16** service job runs all 4 tests in `tests/test_postgres_integration.py` with 0 skips.
 
 ---
 
 ## ⚠️ Known Limitations
 
-- **Full Reload on Every Run**: `scripts/load_postgres.py` replaces all 10 tables on each refresh (`DELETE` + `INSERT` from `stg_*`), generating full-table WAL writes and requiring `VACUUM ANALYZE`.
-- **No Incremental Upserts / CDC**: Watermark-based delta ingestion (`INSERT ... ON CONFLICT`) and partition attachment are not implemented.
-- **No Schema Evolution**: Table definitions in `sql/schema/create_tables.sql` use `DROP TABLE ... CASCADE` + `CREATE TABLE`; there is no migration tool (e.g., Alembic or Flyway).
-- **No Monitoring / Alerting Stack**: Beyond structured log files (`logs/`) and the `GET /health` / `GET /health/ready` API probes, there are no Prometheus metrics, dashboards, or automated alerting hooks.
+- **Full Reload on Every Run:** `scripts/load_postgres.py` executes `DELETE` + `INSERT` from `stg_*` across all 10 tables per refresh, generating full-table WAL writes and requiring `VACUUM ANALYZE`.
+- **Chunk-Local PK Deduplication:** `transactions`, `loan_payments`, and `card_transactions` stream in chunks (`250k`/`200k`/`300k`); duplicate primary keys spanning two different chunks are not deduplicated in Python (caught by PostgreSQL `PRIMARY KEY` on load).
+- **No Incremental Upserts / CDC:** Watermark-based delta merges (`INSERT ... ON CONFLICT`) and partition swapping are not implemented.
+- **No Schema Evolution:** `sql/schema/create_tables.sql` uses `DROP TABLE ... CASCADE` + `CREATE TABLE` with no migration tool (Alembic/Flyway).
+- **No Monitoring Stack:** Beyond structured logs (`logs/`), `pipeline_runs`, `/health`, and `/health/ready`, there are no Prometheus metrics or automated alerting hooks.
+
+## 🗺️ Roadmap / Local-Only Components
+
+- **Reference Airflow DAG ([dags/banking_pipeline_dag.py](dags/banking_pipeline_dag.py)):** DAG definition only; not provisioned by `docker-compose.yml`.
+- **Local S3 ETL Simulation ([cloud_aws/glue_banking_etl.py](cloud_aws/glue_banking_etl.py)):** Local `pandas` + `boto3` reference simulation across 5 core entities; does not use PySpark or AWS Glue runtime.
+- **Local Stream Simulation ([cloud_aws/flink_transaction_processor.py](cloud_aws/flink_transaction_processor.py)):** Local Python simulation of threshold-based anomaly rules over sample events; does not connect to an Apache Flink cluster.
+- **Encrypted ZIP Ingestion ([cloud_aws/secure_ingest.py](cloud_aws/secure_ingest.py)):** Reads `branches.csv` and `customers.csv` from `data/raw/`, packages an AES-256 ZIP, uploads to S3, streams back, and decrypts/loads those two tables in memory via AWS SSM `SecureString`.
 
 ---
 
 ## 📄 License
-This project is open-source under the [MIT License](LICENSE).
+Open-source under the [MIT License](LICENSE).

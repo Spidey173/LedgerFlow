@@ -1,6 +1,7 @@
 -- Bank Data Warehouse DDL Schema (All 10 Core & Master Datasets)
 -- Database: bank_dwh
 
+DROP TABLE IF EXISTS pipeline_runs CASCADE;
 DROP TABLE IF EXISTS support_tickets CASCADE;
 DROP TABLE IF EXISTS employees CASCADE;
 DROP TABLE IF EXISTS branches CASCADE;
@@ -144,3 +145,11 @@ CREATE INDEX idx_tickets_customer_id ON support_tickets(customer_id);
 CREATE INDEX idx_loans_status ON loans(status);
 CREATE INDEX idx_cards_status ON cards(status);
 CREATE INDEX idx_card_txns_fraud ON card_transactions(is_fraud);
+
+-- 11. Pipeline Runs Audit Table
+CREATE TABLE pipeline_runs (
+    run_id SERIAL PRIMARY KEY,
+    run_timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    dataset_size BIGINT NOT NULL,
+    git_sha VARCHAR(40)
+);
