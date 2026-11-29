@@ -47,7 +47,15 @@ def run_loan_payments_pipeline(raw_path: str = LOAN_PAYMENTS_RAW,
     first_bad = True
 
     chunk_idx = 0
-    for chunk in pd.read_csv(raw_path, chunksize=chunksize):
+    for chunk in pd.read_csv(
+        raw_path,
+        chunksize=chunksize,
+        dtype={
+            "amount_paid": str,
+            "principal_component": str,
+            "interest_component": str,
+        },
+    ):
         chunk_idx += 1
         total_raw += len(chunk)
 

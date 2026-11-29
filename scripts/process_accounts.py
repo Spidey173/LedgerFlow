@@ -33,7 +33,7 @@ def run_accounts_pipeline(raw_path: str = ACCOUNTS_RAW,
     logger.info(f"Loaded {len(valid_customer_ids):,} valid customer IDs.")
 
     # Read raw accounts
-    df_raw = read_csv_safe(raw_path)
+    df_raw = read_csv_safe(raw_path, dtype={"balance": str})
     total_raw = len(df_raw)
     logger.info(f"Loaded {total_raw:,} raw account records.")
 

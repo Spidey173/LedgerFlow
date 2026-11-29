@@ -46,7 +46,7 @@ def run_transactions_pipeline(raw_path: str = TRANSACTIONS_RAW,
     first_bad = True
 
     chunk_idx = 0
-    for chunk in pd.read_csv(raw_path, chunksize=chunksize):
+    for chunk in pd.read_csv(raw_path, chunksize=chunksize, dtype={"amount": str}):
         chunk_idx += 1
         total_raw += len(chunk)
 

@@ -38,7 +38,7 @@ def run_cards_pipeline(raw_path: str = CARDS_RAW,
 
     logger.info(f"Loaded {len(valid_customer_ids):,} valid customers and {len(valid_account_ids):,} valid accounts.")
 
-    df_raw = read_csv_safe(raw_path)
+    df_raw = read_csv_safe(raw_path, dtype={"credit_limit": str})
     total_raw = len(df_raw)
 
     # Validate

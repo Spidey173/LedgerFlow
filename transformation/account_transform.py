@@ -1,4 +1,5 @@
 import pandas as pd
+from utils.money import quantize_money_series
 
 def transform_accounts(good_df: pd.DataFrame) -> pd.DataFrame:
     """
@@ -25,6 +26,6 @@ def transform_accounts(good_df: pd.DataFrame) -> pd.DataFrame:
     df["account_id"] = df["account_id"].astype(int)
     df["customer_id"] = df["customer_id"].astype(int)
     df["branch_id"] = df["branch_id"].astype(int)
-    df["balance"] = df["balance"].astype(float).round(2)
+    df["balance"] = quantize_money_series(df["balance"])
 
     return df

@@ -36,7 +36,7 @@ def run_loans_pipeline(raw_path: str = LOANS_RAW,
     logger.info(f"Loaded {len(valid_customer_ids):,} valid customer IDs.")
 
     # Read raw loans
-    df_raw = read_csv_safe(raw_path)
+    df_raw = read_csv_safe(raw_path, dtype={"loan_amount": str, "interest_rate": str})
     total_raw = len(df_raw)
     logger.info(f"Loaded {total_raw:,} raw loan records.")
 

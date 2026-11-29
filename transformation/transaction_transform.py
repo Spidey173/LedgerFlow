@@ -1,4 +1,5 @@
 import pandas as pd
+from utils.money import quantize_money_series
 
 def transform_transactions(good_df: pd.DataFrame) -> pd.DataFrame:
     """
@@ -7,7 +8,7 @@ def transform_transactions(good_df: pd.DataFrame) -> pd.DataFrame:
     - Standardizes txn_type, channel, merchant_category casing
     - Standardizes txn_date to YYYY-MM-DD
     - Standardizes amount to 2 decimal places
-    - Enforces proper integer and float types
+    - Enforces proper integer and Decimal types
     """
     df = good_df.copy()
 
@@ -22,6 +23,6 @@ def transform_transactions(good_df: pd.DataFrame) -> pd.DataFrame:
     # Clean numeric types
     df["transaction_id"] = df["transaction_id"].astype(int)
     df["account_id"] = df["account_id"].astype(int)
-    df["amount"] = df["amount"].astype(float).round(2)
+    df["amount"] = quantize_money_series(df["amount"])
 
     return df

@@ -14,7 +14,7 @@ def run_customers_pipeline(raw_path: str = CUSTOMERS_RAW,
                            curated_path: str = CUSTOMERS_CURATED,
                            bad_path: str = CUSTOMERS_BAD):
     logger.info(f"Starting Customers ETL. Reading from {raw_path}...")
-    df_raw = read_csv_safe(raw_path)
+    df_raw = read_csv_safe(raw_path, dtype={"annual_income": str})
     total_raw = len(df_raw)
     logger.info(f"Loaded {total_raw:,} records.")
 

@@ -1,4 +1,5 @@
 import pandas as pd
+from utils.money import quantize_money_series
 
 def transform_loan_payments(good_df: pd.DataFrame) -> pd.DataFrame:
     """
@@ -15,8 +16,8 @@ def transform_loan_payments(good_df: pd.DataFrame) -> pd.DataFrame:
     df["loan_id"] = df["loan_id"].astype(int)
     df["late_payment_flag"] = df["late_payment_flag"].astype(int)
 
-    df["amount_paid"] = df["amount_paid"].astype(float).round(2)
-    df["principal_component"] = df["principal_component"].astype(float).round(2)
-    df["interest_component"] = df["interest_component"].astype(float).round(2)
+    df["amount_paid"] = quantize_money_series(df["amount_paid"])
+    df["principal_component"] = quantize_money_series(df["principal_component"])
+    df["interest_component"] = quantize_money_series(df["interest_component"])
 
     return df

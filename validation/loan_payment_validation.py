@@ -1,5 +1,10 @@
 import pandas as pd
 from typing import Tuple, Set
+from utils.money import (
+    LOAN_RECONCILIATION_TOLERANCE,
+    ZERO,
+    parse_decimal_series,
+)
 
 def validate_loan_payments(df_raw: pd.DataFrame, valid_loan_ids: Set[int]) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
@@ -21,20 +26,25 @@ def validate_loan_payments(df_raw: pd.DataFrame, valid_loan_ids: Set[int]) -> Tu
     loan_id_numeric = pd.to_numeric(df_raw["loan_id"], errors="coerce")
     is_orphan_loan = ~loan_id_numeric.isin(valid_loan_ids)
 
-    # 3. Amount Paid > 0
-    amount_numeric = pd.to_numeric(df_raw["amount_paid"], errors="coerce")
-    is_invalid_amount = amount_numeric.isna() | (amount_numeric <= 0)
+    # 3. Amount Paid > 0 (parsed as Decimal from string without float64)
+    amount_dec = parse_decimal_series(df_raw["amount_paid"])
+    is_invalid_amount = amount_dec.map(lambda d: d is None or d <= ZERO)
 
-    # 4. Principal & Interest components consistency
-    principal_numeric = pd.to_numeric(df_raw["principal_component"], errors="coerce")
-    interest_numeric = pd.to_numeric(df_raw["interest_component"], errors="coerce")
-    component_diff = (principal_numeric + interest_numeric - amount_numeric).abs()
-    is_invalid_components = (
-        principal_numeric.isna()
-        | interest_numeric.isna()
-        | (principal_numeric < 0)
-        | (interest_numeric < 0)
-        | (component_diff > 0.05)  # 5 cents rounding tolerance
+    # 4. Principal & Interest components consistency (exact Decimal reconciliation)
+    principal_dec = parse_decimal_series(df_raw["principal_component"])
+    interest_dec = parse_decimal_series(df_raw["interest_component"])
+
+    def _invalid_components(p, i, a) -> bool:
+        if p is None or i is None or p < ZERO or i < ZERO:
+            return True
+        if a is not None and abs((p + i) - a) > LOAN_RECONCILIATION_TOLERANCE:
+            return True
+        return False
+
+    is_invalid_components = pd.Series(
+        [_invalid_components(p, i, a) for p, i, a in zip(principal_dec, interest_dec, amount_dec)],
+        index=df_raw.index,
+        dtype=bool,
     )
 
     # 5. Late payment flag (0 or 1)
@@ -78,7 +88,8 @@ def validate_loan_payments(df_raw: pd.DataFrame, valid_loan_ids: Set[int]) -> Tu
                 reasons.append(f"Loan ID {loan_id_numeric.loc[i]} not found in Curated Loans")
                 stages.append("Referential Integrity")
             if is_invalid_amount.loc[i]:
-                reasons.append(f"Invalid Amount Paid ({amount_numeric.loc[i]})")
+                amt_display = amount_dec.loc[i] if amount_dec.loc[i] is not None else df_raw["amount_paid"].loc[i]
+                reasons.append(f"Invalid Amount Paid ({amt_display})")
                 stages.append("Domain Boundary Check")
             if is_invalid_components.loc[i]:
                 reasons.append("Principal and Interest components do not balance to Amount Paid")

@@ -29,7 +29,7 @@ def run_employees_pipeline(raw_path: str = EMPLOYEES_RAW,
     branch_df = read_csv_safe(branches_curated_path)
     valid_branch_ids = set(branch_df["branch_id"].astype(int))
 
-    df_raw = read_csv_safe(raw_path)
+    df_raw = read_csv_safe(raw_path, dtype={"salary": str})
     total_raw = len(df_raw)
 
     good_df, bad_df = validate_employees(df_raw, valid_branch_ids)
