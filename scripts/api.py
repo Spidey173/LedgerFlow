@@ -31,6 +31,10 @@ app = FastAPI(
 
 @app.on_event("startup")
 def verify_security_config():
+    if os.getenv("VERCEL"):
+        if app_config.API_AUTH_ENABLED and not app_config.API_KEYS:
+            logger.warning("API_KEYS is not configured on Vercel; protected endpoints remain locked (401).")
+        return
     app_config.validate_api_auth_config()
 
 # Restrict CORS to configured origins (no wildcard in production)
