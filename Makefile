@@ -1,4 +1,9 @@
-.PHONY: all run test test-db lint format etl load api docker clean help
+.PHONY: all run test test-db lint format demo demo-down etl load api docker clean help
+
+DEMO_PG_PASS ?= demo_postgres_pass
+DEMO_API_KEYS ?= demo-read:read_only,demo-analyst:analyst,demo-admin:admin
+DEMO_DB_PORT ?= 5432
+DEMO_API_PORT ?= 8000
 
 all: run
 
@@ -29,7 +34,33 @@ api:
 	uvicorn scripts.api:app --host 0.0.0.0 --port 8000 --reload
 
 docker:
-	docker-compose up --build -d
+	docker compose up --build -d
+
+demo:
+	@mkdir -p data logs
+	DB_PORT="$(DEMO_DB_PORT)" API_PORT="$(DEMO_API_PORT)" POSTGRES_PASSWORD="$(DEMO_PG_PASS)" API_KEYS="$(DEMO_API_KEYS)" docker compose up --build -d postgres api
+	DB_PORT="$(DEMO_DB_PORT)" API_PORT="$(DEMO_API_PORT)" POSTGRES_PASSWORD="$(DEMO_PG_PASS)" API_KEYS="$(DEMO_API_KEYS)" docker compose --profile etl run --rm etl sh -c "\
+		python3 scripts/generate_synthetic_data.py --scale 50000 --seed 42 && \
+		python3 scripts/run_pipeline.py && \
+		python3 scripts/load_postgres.py --analytics"
+	@echo "Waiting for API /health/ready on port $(DEMO_API_PORT)..."
+	@i=0; while [ $$i -lt 30 ]; do \
+		if python3 -c "import json, urllib.request; d=json.loads(urllib.request.urlopen('http://127.0.0.1:$(DEMO_API_PORT)/health/ready', timeout=3).read()); assert d.get('status')=='ready' and d.get('database_connected'); print('API ready:', json.dumps(d))" 2>/dev/null; then \
+			break; \
+		fi; \
+		i=$$((i + 1)); \
+		if [ $$i -eq 30 ]; then echo "Timed out waiting for /health/ready"; exit 1; fi; \
+		sleep 2; \
+	done
+	@echo ""
+	@echo "LedgerFlow demo is live!"
+	@echo "  Dashboard    : http://localhost:$(DEMO_API_PORT)/"
+	@echo "  Audit Report : http://localhost:$(DEMO_API_PORT)/audit-report"
+	@echo "  Swagger Docs : http://localhost:$(DEMO_API_PORT)/docs"
+	@echo "  Health Check : http://localhost:$(DEMO_API_PORT)/health/ready"
+
+demo-down:
+	DB_PORT="$(DEMO_DB_PORT)" API_PORT="$(DEMO_API_PORT)" POSTGRES_PASSWORD="$(DEMO_PG_PASS)" API_KEYS="$(DEMO_API_KEYS)" docker compose --profile etl down -v
 
 clean:
 	find . -type d -name "__pycache__" -exec rm -rf {} +
@@ -66,4 +97,6 @@ help:
 	@echo "  make aws-pipeline - Run AWS S3 upload + local reference simulations"
 	@echo "  make api          - Start FastAPI REST service on http://localhost:8000"
 	@echo "  make docker       - Build and run PostgreSQL + API in Docker containers"
+	@echo "  make demo         - Boot Postgres 16 + API, generate 50k rows, run ETL & load in Docker"
+	@echo "  make demo-down    - Stop demo containers and remove demo volumes"
 	@echo "  make clean        - Clean cache directories"

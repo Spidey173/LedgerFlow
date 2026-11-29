@@ -1,3 +1,4 @@
+import argparse
 import sys
 import os
 from datetime import datetime
@@ -212,6 +213,46 @@ def load_all_curated_data(staged: bool = True, use_truncate: bool = False, vacuu
         cursor.close()
         conn.close()
 
+def refresh_analytics_marts():
+    """Execute sql/analytics/create_analytics_tables.sql to materialize analytical marts."""
+    sql_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "sql",
+        "analytics",
+        "create_analytics_tables.sql",
+    )
+    if not os.path.exists(sql_path):
+        raise FileNotFoundError(f"Analytics SQL not found at {sql_path}")
+    logger.info("Materializing analytical marts (customer_360, monthly summaries)...")
+    conn = get_connection()
+    conn.autocommit = False
+    try:
+        with open(sql_path, "r", encoding="utf-8") as f:
+            sql_text = f.read()
+        with conn.cursor() as cur:
+            cur.execute(sql_text)
+        conn.commit()
+        logger.info("Analytical marts refreshed successfully.")
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 if __name__ == "__main__":
-    load_all_curated_data()
+    parser = argparse.ArgumentParser(description="Load curated banking CSVs into PostgreSQL.")
+    parser.add_argument("--truncate", action="store_true", help="Use TRUNCATE CASCADE instead of non-blocking DELETE.")
+    parser.add_argument("--no-staged", action="store_true", help="Load directly without stg_* staging tables.")
+    parser.add_argument("--no-vacuum", action="store_true", help="Skip post-load VACUUM ANALYZE.")
+    parser.add_argument("--analytics", action="store_true", help="Materialize analytical marts after warehouse load.")
+    args = parser.parse_args()
+
+    load_all_curated_data(
+        staged=not args.no_staged,
+        use_truncate=args.truncate,
+        vacuum_analyze=not args.no_vacuum,
+    )
+    if args.analytics:
+        refresh_analytics_marts()
 

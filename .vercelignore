@@ -22,6 +22,7 @@ docs/
 dags/
 .github/
 Dockerfile
+.dockerignore
 docker-compose.yml
 Makefile
 run_all.sh
