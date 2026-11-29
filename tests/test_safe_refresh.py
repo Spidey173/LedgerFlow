@@ -1,7 +1,5 @@
 import pytest
-import sqlite3
-import pandas as pd
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from scripts.load_postgres import create_staging_tables, drop_staging_tables, atomic_swap_tables
 import scripts.load_postgres as loader

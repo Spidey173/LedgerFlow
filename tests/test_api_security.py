@@ -1,6 +1,5 @@
 import pytest
 from fastapi.testclient import TestClient
-import os
 
 from scripts.api import app
 import utils.config as config

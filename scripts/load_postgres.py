@@ -1,6 +1,5 @@
 import sys
 import os
-import psycopg2
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

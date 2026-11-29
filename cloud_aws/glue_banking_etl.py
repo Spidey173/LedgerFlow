@@ -1,8 +1,6 @@
 import os
 import sys
-from datetime import datetime, timezone
 import pandas as pd
-import psycopg2
 from botocore.exceptions import ClientError
 
 # Add project root to sys.path
