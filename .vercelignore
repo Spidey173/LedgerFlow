@@ -2,6 +2,7 @@
 data/
 *.csv
 *.parquet
+*.zip
 
 # Logs and cache
 logs/
@@ -14,3 +15,14 @@ __pycache__/
 .env
 venv/
 .venv/
+
+# Non-runtime project files
+tests/
+docs/
+dags/
+.github/
+Dockerfile
+docker-compose.yml
+Makefile
+run_all.sh
+requirements-dev.txt

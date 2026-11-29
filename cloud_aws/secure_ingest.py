@@ -39,7 +39,7 @@ from transformation.branch_transform import transform_branches
 from validation.customer_validation import validate_customers
 from transformation.customer_transform import transform_customers
 from cloud_aws.glue_banking_etl import load_df_to_postgres, upload_dataframe_to_s3
-from cloud_aws.s3_uploader import ensure_bucket_exists
+from cloud_aws.s3_uploader import ensure_bucket_exists, get_s3_client
 
 logger = get_logger("secure_ingest")
 
@@ -51,17 +51,6 @@ def get_ssm_client():
         raise ValueError("AWS credentials required to initialize SSM client.")
     return boto3.client(
         "ssm",
-        region_name=AWS_DEFAULT_REGION,
-        aws_access_key_id=AWS_ACCESS_KEY_ID,
-        aws_secret_access_key=AWS_SECRET_ACCESS_KEY,
-    )
-
-def get_s3_client():
-    """Initializes authenticated boto3 S3 client."""
-    if not AWS_ACCESS_KEY_ID or not AWS_SECRET_ACCESS_KEY:
-        raise ValueError("AWS credentials required to initialize S3 client.")
-    return boto3.client(
-        "s3",
         region_name=AWS_DEFAULT_REGION,
         aws_access_key_id=AWS_ACCESS_KEY_ID,
         aws_secret_access_key=AWS_SECRET_ACCESS_KEY,

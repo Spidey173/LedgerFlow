@@ -1,6 +1,9 @@
 import pandas as pd
 from typing import Tuple, Set
+
 from utils.config import VALID_TICKET_STATUSES
+from validation.dlq import split_and_annotate_dlq
+
 
 def validate_support_tickets(df_raw: pd.DataFrame, valid_customer_ids: Set[int]) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
@@ -9,8 +12,7 @@ def validate_support_tickets(df_raw: pd.DataFrame, valid_customer_ids: Set[int])
     - customer_id exists in curated customers
     - issue_type is non-empty
     - status in valid statuses
-    - date_opened and date_resolved are valid dates
-    - date_resolved >= date_opened
+    - date_opened and date_resolved are valid dates; date_resolved >= date_opened
     - satisfaction_score between 1 and 5
     """
     is_missing_id = df_raw["ticket_id"].isna() | (df_raw["ticket_id"].astype(str).str.strip() == "")
@@ -33,59 +35,14 @@ def validate_support_tickets(df_raw: pd.DataFrame, valid_customer_ids: Set[int])
     score_numeric = pd.to_numeric(df_raw["satisfaction_score"], errors="coerce")
     is_invalid_score = score_numeric.isna() | (score_numeric < 1) | (score_numeric > 5)
 
-    is_bad = (
-        is_missing_id
-        | is_duplicate_id
-        | is_orphan_customer
-        | is_missing_issue
-        | is_invalid_status
-        | is_invalid_opened
-        | is_chronology_error
-        | is_invalid_score
-    )
-
-    bad_df = df_raw[is_bad].copy()
-    good_df = df_raw[~is_bad].copy()
-
-    if not bad_df.empty:
-        now_str = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S")
-        bad_indices = bad_df.index
-        reasons_list = []
-        stages_list = []
-        for i in bad_indices:
-            reasons = []
-            stages = []
-            if is_missing_id.loc[i]:
-                reasons.append("Missing Ticket ID")
-                stages.append("Schema Integrity")
-            if is_duplicate_id.loc[i]:
-                reasons.append("Duplicate Ticket ID")
-                stages.append("Primary Key Constraint")
-            if is_orphan_customer.loc[i]:
-                reasons.append(f"Customer ID {cust_id_numeric.loc[i]} not found in Curated Customers")
-                stages.append("Referential Integrity")
-            if is_missing_issue.loc[i]:
-                reasons.append("Missing Issue Type")
-                stages.append("Domain Boundary Check")
-            if is_invalid_status.loc[i]:
-                reasons.append(f"Invalid Status ({status_str.loc[i]})")
-                stages.append("Domain Boundary Check")
-            if is_invalid_opened.loc[i]:
-                reasons.append("Invalid Date Opened")
-                stages.append("Format Validation")
-            if is_chronology_error.loc[i]:
-                reasons.append(f"Date resolved ({resolved_parsed.loc[i]}) before opened ({opened_parsed.loc[i]})")
-                stages.append("Chronological Logic")
-            if is_invalid_score.loc[i]:
-                reasons.append(f"Invalid Satisfaction Score ({score_numeric.loc[i]})")
-                stages.append("Domain Boundary Check")
-
-            reasons_list.append("; ".join(reasons))
-            stages_list.append("; ".join(dict.fromkeys(stages)))
-
-        bad_df["rejection_reason"] = reasons_list
-        bad_df["validation_stage"] = stages_list
-        bad_df["pipeline_name"] = "process_support_tickets"
-        bad_df["processed_at"] = now_str
-
-    return good_df, bad_df
+    rules = [
+        (is_missing_id, "Schema Integrity", "Missing Ticket ID"),
+        (is_duplicate_id, "Primary Key Constraint", "Duplicate Ticket ID"),
+        (is_orphan_customer, "Referential Integrity", lambda i: f"Customer ID {cust_id_numeric.loc[i]} not found in Curated Customers"),
+        (is_missing_issue, "Domain Boundary Check", "Missing Issue Type"),
+        (is_invalid_status, "Domain Boundary Check", lambda i: f"Invalid Status ({status_str.loc[i]})"),
+        (is_invalid_opened, "Format Validation", "Invalid Date Opened"),
+        (is_chronology_error, "Chronological Logic", lambda i: f"Date resolved ({resolved_parsed.loc[i]}) before opened ({opened_parsed.loc[i]})"),
+        (is_invalid_score, "Domain Boundary Check", lambda i: f"Invalid Satisfaction Score ({score_numeric.loc[i]})"),
+    ]
+    return split_and_annotate_dlq(df_raw, rules, "process_support_tickets")

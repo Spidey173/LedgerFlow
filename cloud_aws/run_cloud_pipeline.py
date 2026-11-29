@@ -16,15 +16,15 @@ logger = get_logger("cloud_master_orchestrator")
 
 def run_end_to_end_aws_pipeline(single_file: str = None, run_flink: bool = False):
     """
-    Executes the complete AWS Cloud Banking Data Pipeline:
-    1. Ingestion: Uploads local CSVs -> AWS S3 Bronze Data Lake.
-    2. Processing: Executes AWS Glue PySpark ETL (Data Quality, DLQ, S3 Silver).
-    3. Serving: Loads curated datasets into the target Database.
-    4. (Optional) Streaming: Runs Apache Flink real-time transaction processing.
+    Executes the AWS S3 + local reference simulation pipeline:
+    1. Ingestion: Uploads local CSVs -> AWS S3 Bronze prefix.
+    2. Processing: Runs local pandas/boto3 S3 ETL simulation (Data Quality, DLQ, S3 Silver).
+    3. Serving: Loads curated datasets into the target PostgreSQL database.
+    4. (Optional) Streaming: Runs local stream-processing reference simulation.
     """
     pipeline_start = datetime.now()
     logger.info("=" * 70)
-    logger.info("LEDGERFLOW ENTERPRISE AWS DATA PIPELINE (S3 + GLUE + DB)")
+    logger.info("LEDGERFLOW AWS S3 DATA PIPELINE (LOCAL REFERENCE SIMULATION)")
     logger.info("=" * 70)
     logger.info(f"Target S3 Bucket : {S3_BUCKET_NAME}")
     logger.info(f"AWS Region       : {AWS_DEFAULT_REGION}")
@@ -41,13 +41,13 @@ def run_end_to_end_aws_pipeline(single_file: str = None, run_flink: bool = False
     else:
         upload_all_raw_csvs(S3_BUCKET_NAME, "bronze/raw")
 
-    # Stage 2: AWS Glue Job
-    logger.info("\n>>> STAGE 2: AWS GLUE DISTRIBUTED ETL & DATABASE LOADING")
+    # Stage 2: Local S3 ETL Reference Simulation
+    logger.info("\n>>> STAGE 2: S3 ETL REFERENCE SIMULATION & DATABASE LOADING")
     run_cloud_glue_etl(S3_BUCKET_NAME, "bronze/raw")
 
-    # Stage 3: Apache Flink (if requested)
+    # Stage 3: Local Stream Simulation (if requested)
     if run_flink:
-        logger.info("\n>>> STAGE 3: APACHE FLINK REAL-TIME STREAMING")
+        logger.info("\n>>> STAGE 3: LOCAL STREAM-PROCESSING SIMULATION")
         run_flink_stream_simulation()
 
     total_time = round((datetime.now() - pipeline_start).total_seconds(), 2)

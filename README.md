@@ -1,10 +1,9 @@
 # 🏦 LedgerFlow — Banking Data Pipeline & Analytical Warehouse
 
 [![CI Pipeline](https://github.com/Spidey173/LedgerFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/Spidey173/LedgerFlow/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/Pytest-55%20Tests%20Passing-brightgreen?style=flat-square&logo=pytest)](tests/)
 [![Database](https://img.shields.io/badge/Database-PostgreSQL%2016-blue?style=flat-square&logo=postgresql&logoColor=white)](sql/schema/create_tables.sql)
 [![Python](https://img.shields.io/badge/Python-3.11+-yellow?style=flat-square&logo=python&logoColor=white)](https://python.org)
-[![AWS S3](https://img.shields.io/badge/AWS-S3%20Lakehouse-orange?style=flat-square&logo=amazons3&logoColor=white)](cloud_aws/s3_uploader.py)
+[![AWS S3](https://img.shields.io/badge/AWS-S3%20Storage-orange?style=flat-square&logo=amazons3&logoColor=white)](cloud_aws/s3_uploader.py)
 [![Security](https://img.shields.io/badge/Security-KMS%20SecureString-FF9900?style=flat-square&logo=amazonaws&logoColor=white)](cloud_aws/secure_ingest.py)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white)](docker-compose.yml)
 
@@ -12,15 +11,14 @@
 
 ---
 
-## ⚡ At A Glance: Problem, Architecture, Proof & Scope
+## ⚡ At A Glance: Problem, Architecture & Scope
 
 | Dimension | Specification |
 | :--- | :--- |
 | **Problem** | Ingesting multi-million-row financial datasets risks foreign-key dependency deadlocks, unhandled corrupt rows crashing pipeline execution, and plaintext credentials leaking in code. |
-| **Architecture** | Dynamic in-memory AES-256 decryption via **AWS SSM Parameter Store (KMS SecureString)**, 4-tier topological dependency sorting, an audited **AWS S3 Dead Letter Queue (DLQ)**, and native bulk binary **PostgreSQL COPY streaming** chunked with generators. |
-| **Evidence & Benchmarks** | **~42,000 rows/sec** bulk binary COPY streaming (~2.1m for 5.15M+ clean records), **720,000+ quarantined invalid rows** isolated with audit metadata and zero pipeline crashes, verified by **55 automated Pytests**. |
-| **Scope & Boundaries** | **Synthetic Data**: 5.86M banking records generated via deterministic Python scripts across 10 relational tables. **Local Benchmark Environment**: Measured locally in containerized PostgreSQL 16 on Docker (Apple M-series, 16GB). **Live UI + Local Backend**: Executive KPI dashboard live on Vercel; AWS S3/Glue lakehouse, PyFlink, and Airflow DAGs run in local container backend. |
-| **Verified Test Suite** | **55 / 55 Pytests passing** (41 Data Quality, 7 API Security, 3 Staged Refresh, 4 Live PostgreSQL). |
+| **Architecture** | 4-tier topological dependency ordering across 10 CSV entities, exact `Decimal` monetary parsing/reconciliation, an audited Dead Letter Queue (`data/bad_records/*_bad.csv`), and bulk **PostgreSQL COPY** loading via `stg_*` staging tables. |
+| **Scope & Boundaries** | **Live / Runnable Stack**: Docker Compose runs **PostgreSQL 16** and the **FastAPI** service (`GET /health`, REST endpoints, executive dashboard, and audit report). The 10-dataset batch ETL and bulk loader run locally via Python (`scripts/run_pipeline.py`, `scripts/load_postgres.py`). **Live UI**: Executive dashboard hosted on Vercel (`DEMO_MODE` preview when DB is absent). |
+| **Test Suite** | Run `pytest -v` (unit tests for data quality, `Decimal` money precision, API security, and staged refresh logic, plus 4 live PostgreSQL integration tests that execute when Postgres is running). |
 
 ---
 
@@ -39,11 +37,11 @@
                                                            └────────────────────────┘
 ```
 
-* **Guarantee**: Zero foreign key constraint violations and zero pipeline stalls across 5.86M synthetic records verified in local benchmark test runs. Complete auditability for 720k+ quarantined records on the public audit portal.
+* **Integrity**: Enforces topological load order across all 10 relational tables and routes invalid records to `data/bad_records/*_bad.csv` with `rejection_reason` and `validation_stage` metadata.
 
 ---
 
-## 🚀 Quickstart: Reproduce in 30 Seconds
+## 🚀 Quickstart
 
 ```bash
 # 1. Clone repository & setup virtual environment
@@ -51,13 +49,13 @@ git clone https://github.com/Spidey173/LedgerFlow.git
 cd LedgerFlow
 python3 -m venv venv && source venv/bin/activate
 
-# 2. Install dependencies
-pip install -r requirements.txt
+# 2. Install runtime & development dependencies
+pip install -r requirements-dev.txt
 
-# 3. Run verified test suite (55 automated Pytests)
+# 3. Run automated tests
 pytest -v
 
-# 4. Run pipeline in dependency order (loads data & runs quality checks)
+# 4. Run pipeline in dependency order (requires raw CSVs in data/raw/)
 ./run_all.sh
 ```
 
@@ -86,21 +84,21 @@ pytest -v
 <details>
 <summary><strong>1. Execution Options (AWS Cloud & Docker)</strong></summary>
 
-- **Enterprise Secure Ingestion (AWS SSM + In-Memory Decrypt)**:
+- **Encrypted ZIP Ingestion (AWS SSM + `branches` & `customers`)**:
   ```bash
   ./run_all.sh --secure
   ```
-  Connects to AWS SSM Parameter Store (`/ledgerflow/zip_password`), decrypts the KMS `SecureString` on the fly, and streams the archive in memory with zero plaintext disk exposure.
-- **AWS S3 Cloud Lakehouse Execution**:
+  Packages `branches.csv` and `customers.csv` from `data/raw/` into an AES-256 encrypted ZIP, uploads it to S3, streams the archive back from S3, retrieves the decryption password from AWS SSM Parameter Store (`/ledgerflow/zip_password`), and decrypts/loads those two tables in memory without extracting plaintext CSVs from the downloaded archive.
+- **AWS S3 Upload & Local Reference Simulation**:
   ```bash
   ./run_all.sh --aws
   ```
-  Uploads to AWS S3 Bronze (`s3://.../bronze/raw/`), validates to Silver (`s3://.../silver/curated/`), and routes anomalies to S3 DLQ (`s3://.../quarantine/`).
+  Uploads local raw CSVs to AWS S3 (`s3://.../bronze/raw/`) and runs the local `pandas`/`boto3` S3 ETL simulation (`cloud_aws/glue_banking_etl.py`) plus the local stream-processing simulation (`cloud_aws/flink_transaction_processor.py`).
 - **Docker Compose Stack**:
   ```bash
-  docker-compose up --build -d
+  docker compose up --build -d
   ```
-  Spins up PostgreSQL 16 and FastAPI on `http://localhost:8000`.
+  Spins up PostgreSQL 16 (bound to `127.0.0.1`) and FastAPI on `http://localhost:8000` (requires `POSTGRES_PASSWORD` and `API_KEYS` when auth is enabled).
 </details>
 
 <details>
@@ -119,8 +117,28 @@ pytest -v
 <summary><strong>3. Non-Destructive Staged Refreshes & Concurrency Locks</strong></summary>
 
 - **PostgreSQL Advisory Locks**: Pipeline execution requests an application-level advisory lock (`pg_try_advisory_lock`) to prevent concurrent pipeline workers from corrupting staging tables.
-- **Atomic Staged Swaps**: New feeds are ingested into temporary staging tables (`stg_*`). Upon 100% successful validation, an atomic transaction swaps staging tables into production viewports, eliminating zero-row warehouse downtime.
+- **Atomic Staged Swaps**: New feeds are loaded via `COPY` into temporary staging tables (`stg_*`). After staging row-count checks pass, a single PostgreSQL transaction executes `DELETE` + `INSERT` from `stg_*` into the target tables so concurrent `SELECT` readers continue seeing the prior committed snapshot with no empty-table window (and any failure rolls back cleanly).
 </details>
+
+---
+
+## 🗺️ Roadmap / Local-Only Components
+
+The following modules exist in the repository as local reference implementations or simulations and are **not** started by `docker-compose.yml` or required in the runtime dependencies:
+
+- **Apache Airflow DAG ([dags/banking_pipeline_dag.py](file:///Users/spidey./Downloads/Spidey/Ledgerflow/dags/banking_pipeline_dag.py))**: Reference DAG definition only; requires an external Airflow installation to schedule/run.
+- **Local S3 ETL Simulation ([cloud_aws/glue_banking_etl.py](file:///Users/spidey./Downloads/Spidey/Ledgerflow/cloud_aws/glue_banking_etl.py))**: Local `pandas` + `boto3` reference simulation covering 5 core entities (`branches`, `employees`, `customers`, `accounts`, `transactions`); does not use PySpark or the AWS Glue runtime.
+- **Local Stream Simulation ([cloud_aws/flink_transaction_processor.py](file:///Users/spidey./Downloads/Spidey/Ledgerflow/cloud_aws/flink_transaction_processor.py))**: Local Python simulation of threshold-based transaction anomaly rules over sample events; does not connect to an Apache Flink / PyFlink cluster or Kafka stream.
+- **Incremental Loads, Schema Migrations & Production Observability**: Planned for future iterations (see Known Limitations below).
+
+---
+
+## ⚠️ Known Limitations
+
+- **Full Reload on Every Run**: `scripts/load_postgres.py` replaces all 10 tables on each refresh (`DELETE` + `INSERT` from `stg_*`), generating full-table WAL writes and requiring `VACUUM ANALYZE`.
+- **No Incremental Upserts / CDC**: Watermark-based delta ingestion (`INSERT ... ON CONFLICT`) and partition attachment are not implemented.
+- **No Schema Evolution**: Table definitions in `sql/schema/create_tables.sql` use `DROP TABLE ... CASCADE` + `CREATE TABLE`; there is no migration tool (e.g., Alembic or Flyway).
+- **No Monitoring / Alerting Stack**: Beyond structured log files (`logs/`) and the `GET /health` / `GET /health/ready` API probes, there are no Prometheus metrics, dashboards, or automated alerting hooks.
 
 ---
 

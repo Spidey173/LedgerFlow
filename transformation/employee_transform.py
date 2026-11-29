@@ -1,4 +1,5 @@
 import pandas as pd
+from utils.money import quantize_money_series
 
 def transform_employees(good_df: pd.DataFrame) -> pd.DataFrame:
     df = good_df.copy()
@@ -7,5 +8,5 @@ def transform_employees(good_df: pd.DataFrame) -> pd.DataFrame:
     df["hire_date"] = pd.to_datetime(df["hire_date"], errors="coerce").dt.strftime("%Y-%m-%d")
     df["employee_id"] = df["employee_id"].astype(int)
     df["branch_id"] = df["branch_id"].astype(int)
-    df["salary"] = df["salary"].astype(float).round(2)
+    df["salary"] = quantize_money_series(df["salary"])
     return df

@@ -8,18 +8,10 @@ from botocore.exceptions import ClientError
 # Add project root to sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils.config import (
-    AWS_ACCESS_KEY_ID,
-    AWS_SECRET_ACCESS_KEY,
-    AWS_DEFAULT_REGION,
-    S3_BUCKET_NAME,
-    DB_HOST,
-    DB_PORT,
-    DB_NAME,
-    DB_USER,
-    DB_PASSWORD,
-)
+from utils.config import S3_BUCKET_NAME
+from utils.db import create_pg_connection
 from utils.logger import get_logger
+from cloud_aws.s3_uploader import get_s3_client
 
 # Import tested validation and transformation modules
 from validation.branch_validation import validate_branches
@@ -36,24 +28,13 @@ from transformation.transaction_transform import transform_transactions
 logger = get_logger("glue_banking_etl")
 
 def get_s3_boto_client():
-    """Returns an authenticated boto3 S3 client."""
-    import boto3
-    return boto3.client(
-        "s3",
-        region_name=AWS_DEFAULT_REGION,
-        aws_access_key_id=AWS_ACCESS_KEY_ID,
-        aws_secret_access_key=AWS_SECRET_ACCESS_KEY,
-    )
+    """Returns an authenticated boto3 S3 client via shared S3 helper."""
+    return get_s3_client()
+
 
 def get_postgres_connection():
     """Establishes connection to the target PostgreSQL warehouse."""
-    return psycopg2.connect(
-        host=DB_HOST,
-        port=DB_PORT,
-        dbname=DB_NAME,
-        user=DB_USER,
-        password=DB_PASSWORD,
-    )
+    return create_pg_connection(raise_on_missing=True)
 
 def download_s3_to_memory(s3_client, bucket: str, s3_key: str):
     """Streams an S3 object into a Pandas DataFrame; returns None if not found."""
@@ -124,15 +105,16 @@ def load_df_to_postgres(df: pd.DataFrame, table_name: str, truncate_first: bool 
 
 def run_cloud_glue_etl(bucket_name: str = S3_BUCKET_NAME, raw_prefix: str = "bronze/raw"):
     """
-    Simulates / Executes the AWS Glue Banking ETL Job:
-    1. Reads Bronze raw CSVs from S3.
-    2. Performs distributed Data Quality & Referential Integrity validation.
+    Local Reference Simulation of an AWS Glue S3 ETL Job (pandas + boto3):
+    Note: Runs locally with pandas (does NOT use PySpark or AWS Glue runtime).
+    1. Reads Bronze raw CSVs (5 core entities) from S3 into pandas.
+    2. Performs Data Quality & Referential Integrity validation.
     3. Writes Curated records to S3 Silver (s3://bucket/silver/curated/).
     4. Writes Quarantined DLQ records to S3 (s3://bucket/quarantine/).
     5. Loads Curated records into the PostgreSQL Database.
     """
     logger.info("=" * 65)
-    logger.info("AWS GLUE BANKING ETL JOB EXECUTION")
+    logger.info("LOCAL S3 ETL REFERENCE SIMULATION (PANDAS + BOTO3)")
     logger.info("=" * 65)
     logger.info(f"Source S3 Bucket: {bucket_name}")
     logger.info(f"Bronze Prefix   : {raw_prefix}")
@@ -221,7 +203,7 @@ def run_cloud_glue_etl(bucket_name: str = S3_BUCKET_NAME, raw_prefix: str = "bro
             logger.warning(f"Database direct load skipped: {db_err}")
 
     logger.info("\n" + "=" * 65)
-    logger.info("AWS GLUE BANKING ETL JOB COMPLETED SUCCESSFULLY!")
+    logger.info("LOCAL S3 ETL REFERENCE SIMULATION COMPLETED SUCCESSFULLY!")
     logger.info("Artifacts landed in AWS S3 Data Lake:")
     logger.info(f"  • Silver Curated Layer : s3://{bucket_name}/silver/curated/")
     logger.info(f"  • Quarantined DLQ      : s3://{bucket_name}/quarantine/")

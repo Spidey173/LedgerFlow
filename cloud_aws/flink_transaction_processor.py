@@ -1,16 +1,18 @@
 """
-Apache Flink (PyFlink) Real-Time Transaction Stream Processing Job
-------------------------------------------------------------------
-Processes banking & card transaction streams in real-time with:
-1. Tumbling & Sliding Window aggregation (5-minute sliding windows).
-2. Stateful Anomaly & Velocity Fraud Detection (e.g. > $10,000 threshold or velocity spikes).
-3. Streaming Sink directly into PostgreSQL (or S3 Parquet).
+Local Stream-Processing Reference Simulation (Flink-style Rule Logic)
+---------------------------------------------------------------------
+Note: Local Python simulation / reference implementation only (does NOT
+require or invoke an Apache Flink / PyFlink runtime).
+Demonstrates:
+1. Threshold-based anomaly heuristics (>= $10,000 or <= $0.00).
+2. Exact Decimal monetary parsing without float64 drift.
 """
 
 import os
 import sys
 import json
 from datetime import datetime, timezone
+from decimal import Decimal
 
 # Add project root to sys.path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -20,8 +22,12 @@ from utils.config import (
     AWS_DEFAULT_REGION, S3_BUCKET_NAME
 )
 from utils.logger import get_logger
+from utils.money import quantize_money
 
 logger = get_logger("flink_stream_processor")
+
+HIGH_VALUE_THRESHOLD = Decimal("10000.00")
+ZERO_MONEY = Decimal("0.00")
 
 def process_transaction_event(event: dict) -> dict:
     """
@@ -30,21 +36,24 @@ def process_transaction_event(event: dict) -> dict:
     - Checks for high-risk international channels
     - Computes real-time enrichment metadata
     """
-    amount = float(event.get("amount", 0.0))
+    amount = quantize_money(event.get("amount", "0.00"))
+    if amount is None:
+        amount = ZERO_MONEY
     channel = event.get("channel", "Online Banking")
     
     is_anomaly = False
     flag_reason = "NORMAL"
 
-    if amount >= 10000.0:
+    if amount >= HIGH_VALUE_THRESHOLD:
         is_anomaly = True
         flag_reason = "HIGH_VALUE_TRANSACTION_ALERT"
-    elif amount <= 0.0:
+    elif amount <= ZERO_MONEY:
         is_anomaly = True
         flag_reason = "INVALID_ZERO_OR_NEGATIVE_AMOUNT"
 
     enriched_event = {
         **event,
+        "amount": amount,
         "is_flagged": is_anomaly,
         "risk_reason": flag_reason,
         "stream_processed_at": datetime.now(timezone.utc).isoformat(),
@@ -57,19 +66,18 @@ def run_flink_stream_simulation(batch_size: int = 50):
     and emitting enriched/flagged transactions into the database or sink.
     """
     logger.info("=" * 65)
-    logger.info("STARTING APACHE FLINK REAL-TIME TRANSACTION STREAM PROCESSOR")
+    logger.info("STARTING LOCAL STREAM-PROCESSING SIMULATION (REFERENCE)")
     logger.info("=" * 65)
-    logger.info("Engine        : Apache Flink (Stateful Stream Processing)")
-    logger.info("Windowing     : 5-minute sliding window")
+    logger.info("Mode          : Local Python Simulation (no Flink cluster)")
     logger.info(f"Target DB     : {DB_HOST}:{DB_PORT}/{DB_NAME}")
 
     # Simulated micro-batch of streaming events
     sample_events = [
-        {"transaction_id": 101, "account_id": 1001, "amount": 250.00, "channel": "UPI", "type": "Transfer Out"},
-        {"transaction_id": 102, "account_id": 1002, "amount": 14500.00, "channel": "Online Banking", "type": "Transfer Out"},
-        {"transaction_id": 103, "account_id": 1003, "amount": 45.20, "channel": "POS", "type": "Withdrawal"},
-        {"transaction_id": 104, "account_id": 1004, "amount": -10.00, "channel": "ATM", "type": "Fee Debit"},
-        {"transaction_id": 105, "account_id": 1005, "amount": 950.00, "channel": "Mobile App", "type": "Deposit"},
+        {"transaction_id": 101, "account_id": 1001, "amount": "250.00", "channel": "UPI", "type": "Transfer Out"},
+        {"transaction_id": 102, "account_id": 1002, "amount": "14500.00", "channel": "Online Banking", "type": "Transfer Out"},
+        {"transaction_id": 103, "account_id": 1003, "amount": "45.20", "channel": "POS", "type": "Withdrawal"},
+        {"transaction_id": 104, "account_id": 1004, "amount": "-10.00", "channel": "ATM", "type": "Fee Debit"},
+        {"transaction_id": 105, "account_id": 1005, "amount": "950.00", "channel": "Mobile App", "type": "Deposit"},
     ]
 
     logger.info(f"Consuming streaming transaction events (simulated Kafka/Kinesis stream)...")

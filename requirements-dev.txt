@@ -1,0 +1,14 @@
+-r requirements.txt
+
+# Data Processing & Numerics
+pandas>=2.0.0,<3.0.0
+numpy>=1.24.0,<3.0.0
+
+# Testing & Quality Assurance
+pytest>=7.4.0,<10.0.0
+pytest-cov>=4.1.0,<8.0.0
+httpx>=0.24.0,<1.0.0
+
+# AWS & Encrypted Archive Ingestion
+boto3>=1.28.0,<2.0.0
+pyzipper>=0.4.0,<1.0.0

@@ -1,6 +1,9 @@
 import pandas as pd
 from typing import Tuple, Set
+
 from utils.config import VALID_EMPLOYEE_ROLES
+from validation.dlq import split_and_annotate_dlq
+
 
 def validate_employees(df_raw: pd.DataFrame, valid_branch_ids: Set[int]) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
@@ -26,51 +29,12 @@ def validate_employees(df_raw: pd.DataFrame, valid_branch_ids: Set[int]) -> Tupl
 
     is_invalid_date = pd.to_datetime(df_raw["hire_date"], errors="coerce").isna()
 
-    is_bad = (
-        is_missing_id
-        | is_duplicate_id
-        | is_orphan_branch
-        | is_invalid_role
-        | is_invalid_salary
-        | is_invalid_date
-    )
-
-    bad_df = df_raw[is_bad].copy()
-    good_df = df_raw[~is_bad].copy()
-
-    if not bad_df.empty:
-        now_str = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S")
-        bad_indices = bad_df.index
-        reasons_list = []
-        stages_list = []
-        for i in bad_indices:
-            reasons = []
-            stages = []
-            if is_missing_id.loc[i]:
-                reasons.append("Missing Employee ID")
-                stages.append("Schema Integrity")
-            if is_duplicate_id.loc[i]:
-                reasons.append("Duplicate Employee ID")
-                stages.append("Primary Key Constraint")
-            if is_orphan_branch.loc[i]:
-                reasons.append(f"Branch ID {branch_id_numeric.loc[i]} not found in Curated Branches")
-                stages.append("Referential Integrity")
-            if is_invalid_role.loc[i]:
-                reasons.append(f"Invalid Employee Role ({role_str.loc[i]})")
-                stages.append("Domain Boundary Check")
-            if is_invalid_salary.loc[i]:
-                reasons.append(f"Invalid Salary ({salary_numeric.loc[i]})")
-                stages.append("Domain Boundary Check")
-            if is_invalid_date.loc[i]:
-                reasons.append("Invalid Hire Date")
-                stages.append("Format Validation")
-
-            reasons_list.append("; ".join(reasons))
-            stages_list.append("; ".join(dict.fromkeys(stages)))
-
-        bad_df["rejection_reason"] = reasons_list
-        bad_df["validation_stage"] = stages_list
-        bad_df["pipeline_name"] = "process_employees"
-        bad_df["processed_at"] = now_str
-
-    return good_df, bad_df
+    rules = [
+        (is_missing_id, "Schema Integrity", "Missing Employee ID"),
+        (is_duplicate_id, "Primary Key Constraint", "Duplicate Employee ID"),
+        (is_orphan_branch, "Referential Integrity", lambda i: f"Branch ID {branch_id_numeric.loc[i]} not found in Curated Branches"),
+        (is_invalid_role, "Domain Boundary Check", lambda i: f"Invalid Employee Role ({role_str.loc[i]})"),
+        (is_invalid_salary, "Domain Boundary Check", lambda i: f"Invalid Salary ({salary_numeric.loc[i]})"),
+        (is_invalid_date, "Format Validation", "Invalid Hire Date"),
+    ]
+    return split_and_annotate_dlq(df_raw, rules, "process_employees")

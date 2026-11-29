@@ -1,4 +1,5 @@
 import pandas as pd
+from utils.money import quantize_money_series
 
 def transform_loans(good_df: pd.DataFrame) -> pd.DataFrame:
     """
@@ -19,7 +20,7 @@ def transform_loans(good_df: pd.DataFrame) -> pd.DataFrame:
     df["customer_id"] = df["customer_id"].astype(int)
     df["branch_id"] = df["branch_id"].astype(int)
     df["term_months"] = df["term_months"].astype(int)
-    df["loan_amount"] = df["loan_amount"].astype(float).round(2)
-    df["interest_rate"] = df["interest_rate"].astype(float).round(2)
+    df["loan_amount"] = quantize_money_series(df["loan_amount"])
+    df["interest_rate"] = quantize_money_series(df["interest_rate"])
 
     return df

@@ -1,4 +1,5 @@
 import pandas as pd
+from utils.money import quantize_money_series
 
 def transform_card_transactions(good_df: pd.DataFrame) -> pd.DataFrame:
     """
@@ -15,6 +16,6 @@ def transform_card_transactions(good_df: pd.DataFrame) -> pd.DataFrame:
     df["card_txn_id"] = df["card_txn_id"].astype(int)
     df["card_id"] = df["card_id"].astype(int)
     df["is_fraud"] = df["is_fraud"].astype(int)
-    df["amount"] = df["amount"].astype(float).round(2)
+    df["amount"] = quantize_money_series(df["amount"])
 
     return df

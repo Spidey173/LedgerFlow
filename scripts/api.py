@@ -14,6 +14,7 @@ except ImportError:
     PSYCOPG2_AVAILABLE = False
 
 import utils.config as app_config
+from utils.db import try_pg_connection
 from utils.logger import get_logger
 from scripts.dashboard_view import render_dashboard_html
 from scripts.generate_audit_report import generate_audit_report_html
@@ -27,6 +28,15 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc"
 )
+
+
+@app.on_event("startup")
+def verify_security_config():
+    if os.getenv("VERCEL"):
+        if app_config.API_AUTH_ENABLED and not app_config.API_KEYS:
+            logger.warning("API_KEYS is not configured on Vercel; protected endpoints remain locked (401).")
+        return
+    app_config.validate_api_auth_config()
 
 # Restrict CORS to configured origins (no wildcard in production)
 app.add_middleware(
@@ -183,24 +193,7 @@ DEMO_C360 = [
 def get_db():
     if not PSYCOPG2_AVAILABLE:
         return None
-    try:
-        db_url = os.getenv("DATABASE_URL") or app_config.DATABASE_URL
-        if db_url:
-            return psycopg2.connect(db_url, connect_timeout=5, cursor_factory=RealDictCursor)
-        if not app_config.DB_PASSWORD and not os.getenv("DB_PASSWORD"):
-            return None
-        return psycopg2.connect(
-            host=app_config.DB_HOST,
-            port=app_config.DB_PORT,
-            dbname=app_config.DB_NAME,
-            user=app_config.DB_USER,
-            password=app_config.DB_PASSWORD,
-            connect_timeout=3,
-            cursor_factory=RealDictCursor
-        )
-    except Exception as e:
-        logger.warning(f"Database connection attempt failed: {e}")
-        return None
+    return try_pg_connection(cursor_factory=RealDictCursor, connect_timeout=3, logger=logger)
 
 def handle_db_error(error_msg: str):
     """
@@ -248,13 +241,25 @@ def audit_report():
 
 @app.get("/health")
 def health_check():
-    """Liveness probe: verifies service process is running."""
-    return {
-        "status": "healthy",
-        "service": "LedgerFlow Banking Platform",
-        "auth_enabled": app_config.API_AUTH_ENABLED,
-        "demo_mode": app_config.DEMO_MODE
-    }
+    """Health check probe: verifies PostgreSQL connectivity via SELECT 1."""
+    conn = get_db()
+    if conn:
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT 1;")
+            cur.close()
+            conn.close()
+            return {"status": "ok", "database": "up"}
+        except Exception as exc:
+            logger.error(f"Health check SELECT 1 failed: {exc}")
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"status": "error", "database": "down"},
+    )
 
 @app.get("/health/ready")
 def readiness_check():

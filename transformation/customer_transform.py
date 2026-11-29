@@ -1,4 +1,5 @@
 import pandas as pd
+from utils.money import quantize_money_series
 
 def transform_customers(good_df: pd.DataFrame) -> pd.DataFrame:
     """
@@ -26,7 +27,7 @@ def transform_customers(good_df: pd.DataFrame) -> pd.DataFrame:
             df[date_col] = pd.to_datetime(df[date_col], errors="coerce").dt.strftime("%Y-%m-%d")
 
     df["customer_id"] = df["customer_id"].astype(int)
-    df["annual_income"] = df["annual_income"].astype(float)
+    df["annual_income"] = quantize_money_series(df["annual_income"])
     df["credit_score"] = df["credit_score"].astype(int)
 
     return df

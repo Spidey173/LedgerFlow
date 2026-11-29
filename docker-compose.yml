@@ -1,15 +1,13 @@
-version: '3.8'
-
 services:
   postgres:
-    image: postgres:15-alpine
+    image: postgres:16-alpine
     container_name: bank_postgres
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-bank_dwh}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Error: POSTGRES_PASSWORD must be provided}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Error: POSTGRES_PASSWORD must be provided}"
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./sql/schema/create_tables.sql:/docker-entrypoint-initdb.d/01_schema.sql
@@ -30,13 +28,19 @@ services:
       DB_PORT: 5432
       DB_NAME: ${POSTGRES_DB:-bank_dwh}
       DB_USER: ${POSTGRES_USER:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:?Error: DB_PASSWORD must be provided}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Error: POSTGRES_PASSWORD must be provided}"
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:8000}
       API_AUTH_ENABLED: ${API_AUTH_ENABLED:-true}
-      API_KEYS: ${API_KEYS:-}
+      API_KEYS: "${API_KEYS:?Error: API_KEYS must be provided when API_AUTH_ENABLED is true}"
       DEMO_MODE: ${DEMO_MODE:-false}
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
 volumes:
   postgres_data:
