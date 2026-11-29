@@ -264,6 +264,7 @@ def readiness_check():
     conn = get_db()
     db_connected = False
     table_counts = {}
+    pipeline_run = None
     if conn:
         try:
             cur = conn.cursor()
@@ -272,9 +273,27 @@ def readiness_check():
             for tbl in ["customers", "accounts", "transactions"]:
                 try:
                     cur.execute(f"SELECT COUNT(*) FROM {tbl};")
-                    table_counts[tbl] = cur.fetchone()["count"]
+                    row = cur.fetchone()
+                    table_counts[tbl] = row["count"] if isinstance(row, dict) else row[0]
                 except Exception:
                     pass
+            try:
+                cur.execute(
+                    "SELECT run_timestamp, dataset_size, git_sha "
+                    "FROM pipeline_runs ORDER BY run_id DESC LIMIT 1;"
+                )
+                run_row = cur.fetchone()
+                if run_row:
+                    ts = run_row["run_timestamp"] if isinstance(run_row, dict) else run_row[0]
+                    size = run_row["dataset_size"] if isinstance(run_row, dict) else run_row[1]
+                    sha = run_row["git_sha"] if isinstance(run_row, dict) else run_row[2]
+                    pipeline_run = {
+                        "timestamp": ts.isoformat() if hasattr(ts, "isoformat") else str(ts),
+                        "dataset_size": int(size),
+                        "git_sha": sha,
+                    }
+            except Exception:
+                pass
             cur.close()
             conn.close()
         except Exception:
@@ -295,6 +314,7 @@ def readiness_check():
         "database_connected": db_connected,
         "mode": "live_warehouse" if db_connected else ("demo_mode" if app_config.DEMO_MODE else "disconnected"),
         "table_counts": table_counts,
+        "pipeline_run": pipeline_run,
         "latest_pipeline_run": latest_summary,
         "cloud_lakehouse": {
             "provider": "AWS",

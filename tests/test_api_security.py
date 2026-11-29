@@ -48,13 +48,48 @@ def test_api_keys_required_when_auth_enabled(monkeypatch):
     with pytest.raises(RuntimeError, match="API_KEYS"):
         config.validate_api_auth_config()
 
-def test_health_readiness():
-    """Verify readiness check reports connection and operational state."""
-    response = client.get("/health/ready")
-    assert response.status_code == 200
-    data = response.json()
-    assert "database_connected" in data
-    assert "status" in data
+def test_health_readiness(monkeypatch):
+    """Verify readiness check reports pipeline_run when DB is up and None when DB is down."""
+    monkeypatch.setattr("scripts.api.get_db", lambda: None)
+    resp_down = client.get("/health/ready")
+    assert resp_down.status_code == 200
+    data_down = resp_down.json()
+    assert data_down["database_connected"] is False
+    assert data_down["pipeline_run"] is None
+
+    class DummyCursor:
+        def execute(self, sql):
+            self.last_sql = sql
+
+        def fetchone(self):
+            if "pipeline_runs" in self.last_sql:
+                return {
+                    "run_timestamp": "2026-11-29T15:00:00+00:00",
+                    "dataset_size": 46000,
+                    "git_sha": "abc1234",
+                }
+            return {"count": 100}
+
+        def close(self):
+            pass
+
+    class DummyConn:
+        def cursor(self):
+            return DummyCursor()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("scripts.api.get_db", lambda: DummyConn())
+    resp_up = client.get("/health/ready")
+    assert resp_up.status_code == 200
+    data_up = resp_up.json()
+    assert data_up["database_connected"] is True
+    assert data_up["pipeline_run"] == {
+        "timestamp": "2026-11-29T15:00:00+00:00",
+        "dataset_size": 46000,
+        "git_sha": "abc1234",
+    }
 
 def test_pagination_bounds(monkeypatch):
     """Verify API enforces safe bounds on limit parameter."""

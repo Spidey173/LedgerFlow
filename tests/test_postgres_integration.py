@@ -222,6 +222,11 @@ def test_real_postgres_full_loader_end_to_end(tmp_path, monkeypatch):
     assert cur.fetchone()[0] == 1
     cur.execute("SELECT COUNT(*) FROM transactions WHERE transaction_id = 50000;")
     assert cur.fetchone()[0] == 1
+    cur.execute("SELECT dataset_size, git_sha FROM pipeline_runs ORDER BY run_id DESC LIMIT 1;")
+    run_row = cur.fetchone()
+    assert run_row is not None
+    assert run_row[0] == 10  # 10 mini curated rows loaded
+    assert bool(run_row[1])
 
     cur.close()
     conn.close()

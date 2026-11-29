@@ -620,8 +620,8 @@ def render_dashboard_html() -> str:
             </div>
         </section>
 
-        <footer class="footer">
-            LedgerFlow Platform • Synthetic Demo Data (5.86M Records) • Built with Python, PostgreSQL, AWS S3, and FastAPI • Verified via GitHub Actions CI
+        <footer class="footer" id="dashboardFooter">
+            Checking warehouse status...
         </footer>
     </main>
 
@@ -792,23 +792,42 @@ def render_dashboard_html() -> str:
         // Initialize table with customers view
         switchTable('customers');
 
-        // Query live /health endpoint for database status instead of hardcoding
+        // Query live /health and /health/ready endpoints for database and pipeline_runs status
         async function refreshWarehouseStatus() {
             const dot = document.getElementById('dbStatusDot');
             const label = document.getElementById('dbStatusText');
+            const footer = document.getElementById('dashboardFooter');
+
+            function setUnavailable() {
+                dot.style.background = '#ef4444';
+                label.textContent = 'Warehouse unavailable';
+                footer.textContent = 'Warehouse unavailable';
+                document.querySelectorAll('.kpi-number').forEach(el => {
+                    el.textContent = '—';
+                });
+            }
+
             try {
-                const resp = await fetch('/health');
-                const data = await resp.json();
-                if (resp.ok && data.database === 'up') {
+                const [healthResp, readyResp] = await Promise.all([
+                    fetch('/health'),
+                    fetch('/health/ready')
+                ]);
+                const healthData = await healthResp.json();
+                const readyData = await readyResp.json();
+                if (healthResp.ok && healthData.database === 'up' && readyData.database_connected) {
                     dot.style.background = '#22c55e';
                     label.textContent = 'PostgreSQL Warehouse Active';
+                    if (readyData.pipeline_run && readyData.pipeline_run.timestamp) {
+                        const rows = Number(readyData.pipeline_run.dataset_size).toLocaleString();
+                        footer.textContent = `Data from pipeline run ${readyData.pipeline_run.timestamp}, ${rows} rows`;
+                    } else {
+                        footer.textContent = 'PostgreSQL Warehouse Active (no pipeline_runs entry recorded yet)';
+                    }
                 } else {
-                    dot.style.background = '#ef4444';
-                    label.textContent = 'PostgreSQL Warehouse Offline (Demo UI)';
+                    setUnavailable();
                 }
             } catch (err) {
-                dot.style.background = '#ef4444';
-                label.textContent = 'PostgreSQL Warehouse Unreachable';
+                setUnavailable();
             }
         }
         refreshWarehouseStatus();
