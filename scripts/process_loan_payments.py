@@ -4,7 +4,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from transformation.loan_payment_transform import transform_loan_payments
-from utils.config import LOAN_PAYMENTS_BAD, LOAN_PAYMENTS_CURATED, LOAN_PAYMENTS_RAW, LOANS_CURATED
+from utils.config import (
+    LOAN_PAYMENTS_BAD,
+    LOAN_PAYMENTS_CHUNKSIZE,
+    LOAN_PAYMENTS_CURATED,
+    LOAN_PAYMENTS_RAW,
+    LOANS_CURATED,
+)
 from utils.logger import get_logger
 from utils.pipeline_runner import run_entity_pipeline
 from validation.loan_payment_validation import validate_loan_payments
@@ -17,7 +23,7 @@ def run_loan_payments_pipeline(
     loans_curated_path: str = LOANS_CURATED,
     curated_path: str = LOAN_PAYMENTS_CURATED,
     bad_path: str = LOAN_PAYMENTS_BAD,
-    chunksize: int = 200000,
+    chunksize: int = LOAN_PAYMENTS_CHUNKSIZE,
 ):
     return run_entity_pipeline(
         pipeline_name="process_loan_payments",

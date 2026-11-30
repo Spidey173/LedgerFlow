@@ -4,7 +4,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from transformation.transaction_transform import transform_transactions
-from utils.config import ACCOUNTS_CURATED, TRANSACTIONS_BAD, TRANSACTIONS_CURATED, TRANSACTIONS_RAW
+from utils.config import (
+    ACCOUNTS_CURATED,
+    TRANSACTIONS_BAD,
+    TRANSACTIONS_CHUNKSIZE,
+    TRANSACTIONS_CURATED,
+    TRANSACTIONS_RAW,
+)
 from utils.logger import get_logger
 from utils.pipeline_runner import run_entity_pipeline
 from validation.transaction_validation import validate_transactions
@@ -17,7 +23,7 @@ def run_transactions_pipeline(
     accounts_curated_path: str = ACCOUNTS_CURATED,
     curated_path: str = TRANSACTIONS_CURATED,
     bad_path: str = TRANSACTIONS_BAD,
-    chunksize: int = 250000,
+    chunksize: int = TRANSACTIONS_CHUNKSIZE,
 ):
     return run_entity_pipeline(
         pipeline_name="process_transactions",

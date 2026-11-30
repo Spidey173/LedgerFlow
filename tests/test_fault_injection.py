@@ -24,13 +24,22 @@ def test_generator_is_deterministic(tmp_path):
 
 
 def test_fault_injection_zero_false_positives_and_exact_per_fault_catch(tmp_path):
-    """Generate 5k rows with injected faults across all 10 tables and verify exact recall & 0 false positives."""
+    """Generate 5k rows with injected faults (including cross-chunk PK duplicates) and verify exact recall."""
     raw_dir = tmp_path / "raw"
     cur_dir = tmp_path / "curated"
     bad_dir = tmp_path / "bad_records"
 
-    manifest = generate_dataset(scale=5000, seed=42, output_dir=str(raw_dir))
+    test_chunk_sizes = {
+        "transactions": 500,
+        "loan_payments": 200,
+        "card_transactions": 500,
+    }
+    manifest = generate_dataset(scale=5000, seed=42, output_dir=str(raw_dir), chunk_sizes=test_chunk_sizes)
     assert manifest["total_raw_rows"] == 5000
+
+    for chunked_table in ("transactions", "loan_payments", "card_transactions"):
+        assert "cross_chunk_duplicate_id" in manifest["tables"][chunked_table]["faults"]
+        assert manifest["tables"][chunked_table]["faults"]["cross_chunk_duplicate_id"]["count"] == 2
 
     run_branches_pipeline(
         raw_path=str(raw_dir / "branches.csv"),
@@ -59,6 +68,7 @@ def test_fault_injection_zero_false_positives_and_exact_per_fault_catch(tmp_path
         accounts_curated_path=str(cur_dir / "accounts.csv"),
         curated_path=str(cur_dir / "transactions.csv"),
         bad_path=str(bad_dir / "transactions_bad.csv"),
+        chunksize=test_chunk_sizes["transactions"],
     )
     run_loans_pipeline(
         raw_path=str(raw_dir / "loans.csv"),
@@ -71,6 +81,7 @@ def test_fault_injection_zero_false_positives_and_exact_per_fault_catch(tmp_path
         loans_curated_path=str(cur_dir / "loans.csv"),
         curated_path=str(cur_dir / "loan_payments.csv"),
         bad_path=str(bad_dir / "loan_payments_bad.csv"),
+        chunksize=test_chunk_sizes["loan_payments"],
     )
     run_cards_pipeline(
         raw_path=str(raw_dir / "cards.csv"),
@@ -84,6 +95,7 @@ def test_fault_injection_zero_false_positives_and_exact_per_fault_catch(tmp_path
         cards_curated_path=str(cur_dir / "cards.csv"),
         curated_path=str(cur_dir / "card_transactions.csv"),
         bad_path=str(bad_dir / "card_transactions_bad.csv"),
+        chunksize=test_chunk_sizes["card_transactions"],
     )
     run_support_tickets_pipeline(
         raw_path=str(raw_dir / "support_tickets.csv"),
@@ -115,7 +127,7 @@ def test_fault_injection_zero_false_positives_and_exact_per_fault_catch(tmp_path
         assert len(bad_df) == t_info["injected_faults"], f"{table} quarantined mismatch"
         assert set(cur_df[pk].astype(int)) == set(range(1, t_info["clean_rows"] + 1))
 
-        # Per fault-type exact catch count
+        # Per fault-type exact catch count (including cross_chunk_duplicate_id)
         for fault_type, f_info in t_info["faults"].items():
             matched = bad_df["rejection_reason"].astype(str).str.contains(
                 f_info["reason_pattern"], regex=False

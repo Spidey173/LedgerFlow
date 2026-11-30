@@ -31,6 +31,7 @@ DB_PORT = int(os.getenv("DB_PORT", 5432))
 DB_NAME = os.getenv("DB_NAME", "bank_dwh")
 DB_USER = os.getenv("DB_USER", "postgres")
 DB_PASSWORD = os.getenv("DB_PASSWORD") or os.getenv("POSTGRES_PASSWORD", "")
+DB_SCHEMA = os.getenv("DB_SCHEMA", "warehouse")
 
 # API Security & Operations
 # Comma-separated list of allowed origins. Defaults to local UI/API origins if not provided.
@@ -127,6 +128,17 @@ EMPLOYEES_BAD = os.path.join(BAD_RECORDS_DIR, "employees_bad.csv")
 SUPPORT_TICKETS_RAW = os.path.join(RAW_DIR, "support_tickets.csv")
 SUPPORT_TICKETS_CURATED = os.path.join(CURATED_DIR, "support_tickets.csv")
 SUPPORT_TICKETS_BAD = os.path.join(BAD_RECORDS_DIR, "support_tickets_bad.csv")
+
+# Streaming chunk sizes for high-volume entity pipelines
+TRANSACTIONS_CHUNKSIZE = 250_000
+LOAN_PAYMENTS_CHUNKSIZE = 200_000
+CARD_TRANSACTIONS_CHUNKSIZE = 300_000
+
+PIPELINE_CHUNKSIZES = {
+    "transactions": TRANSACTIONS_CHUNKSIZE,
+    "loan_payments": LOAN_PAYMENTS_CHUNKSIZE,
+    "card_transactions": CARD_TRANSACTIONS_CHUNKSIZE,
+}
 
 # Validation constants
 EMAIL_REGEX = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"

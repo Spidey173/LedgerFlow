@@ -643,7 +643,7 @@ def get_dashboard_summary(
             if kpis and (kpis.get("total_accounts") or 0) > 0:
                 return {
                     "kpis": kpis,
-                    "customer_segments": segments or DEMO_SEGMENTS,
+                    "customer_segments": segments or [],
                     "source": "live_postgres"
                 }
         except Exception as e:
@@ -656,3 +656,224 @@ def get_dashboard_summary(
         "customer_segments": DEMO_SEGMENTS,
         "source": "demo_mode_cache"
     }
+
+
+@app.get("/dashboard-metrics")
+def get_dashboard_metrics():
+    """
+    Public aggregate metrics endpoint powering the browser dashboard UI.
+    Reads KPIs, table row counts, customer risk segments, sample rows, and
+    latest pipeline_runs metadata directly from PostgreSQL (no hardcoded counts).
+    """
+    conn = get_db()
+    if not conn:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"available": False, "detail": "PostgreSQL warehouse unavailable"},
+        )
+
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM customers) AS total_customers,
+                (SELECT COUNT(*) FROM accounts) AS total_accounts,
+                (SELECT COALESCE(ROUND(SUM(balance), 2), 0) FROM accounts) AS total_deposits,
+                (SELECT COUNT(*) FROM loans WHERE status = 'Active') AS total_active_loans,
+                (SELECT COALESCE(ROUND(SUM(loan_amount), 2), 0) FROM loans WHERE status = 'Active') AS active_loan_portfolio,
+                (SELECT COUNT(*) FROM cards WHERE status = 'Active') AS active_cards,
+                (SELECT COUNT(*) FROM transactions) AS lifetime_transactions,
+                (SELECT COUNT(*) FROM card_transactions) AS lifetime_card_transactions,
+                (SELECT COALESCE(SUM(is_fraud), 0) FROM card_transactions) AS total_fraud_transactions
+            """
+        )
+        raw_kpis = cur.fetchone() or {}
+        kpis = {k: (float(v) if hasattr(v, "as_tuple") else v) for k, v in raw_kpis.items()}
+
+        entity_order = [
+            ("card_transactions", "Card Txns"),
+            ("transactions", "Transactions"),
+            ("loan_payments", "Loan Payments"),
+            ("accounts", "Accounts"),
+            ("customers", "Customers"),
+            ("cards", "Cards"),
+            ("loans", "Loans"),
+            ("support_tickets", "Tickets"),
+            ("employees", "Employees"),
+            ("branches", "Branches"),
+        ]
+        table_counts = []
+        for tbl, label in entity_order:
+            cur.execute(f"SELECT COUNT(*) AS cnt FROM {tbl};")
+            cnt_row = cur.fetchone()
+            cnt = int(cnt_row["cnt"] if isinstance(cnt_row, dict) else cnt_row[0])
+            table_counts.append({"table": tbl, "label": label, "rows": cnt})
+
+        try:
+            cur.execute(
+                "SELECT customer_segment, COUNT(*) AS count "
+                "FROM customer_360 GROUP BY customer_segment ORDER BY count DESC;"
+            )
+            segments = [
+                {"customer_segment": r["customer_segment"], "count": int(r["count"])}
+                for r in cur.fetchall()
+            ]
+        except Exception:
+            conn.rollback()
+            cur.execute(
+                """
+                SELECT
+                    CASE
+                        WHEN credit_score >= 750 THEN 'Premium / Low Risk'
+                        WHEN credit_score >= 650 THEN 'Standard / Moderate Risk'
+                        ELSE 'Subprime / High Risk'
+                    END AS customer_segment,
+                    COUNT(*) AS count
+                FROM customers
+                GROUP BY 1
+                ORDER BY count DESC;
+                """
+            )
+            segments = [
+                {"customer_segment": r["customer_segment"], "count": int(r["count"])}
+                for r in cur.fetchall()
+            ]
+
+        pipeline_run = None
+        pipeline_runs_history = []
+        try:
+            cur.execute(
+                "SELECT run_id, run_timestamp, dataset_size, git_sha "
+                "FROM public.pipeline_runs ORDER BY run_id DESC LIMIT 5;"
+            )
+            run_rows = cur.fetchall()
+            for r in run_rows:
+                ts = r["run_timestamp"]
+                entry = {
+                    "run_id": int(r["run_id"]),
+                    "timestamp": ts.isoformat() if hasattr(ts, "isoformat") else str(ts),
+                    "dataset_size": int(r["dataset_size"]),
+                    "git_sha": r["git_sha"],
+                }
+                pipeline_runs_history.append(entry)
+            if pipeline_runs_history:
+                pipeline_run = pipeline_runs_history[0]
+        except Exception:
+            conn.rollback()
+
+        cur.execute("SELECT current_schema() AS schema_name;")
+        schema_row = cur.fetchone()
+        active_schema = schema_row["schema_name"] if isinstance(schema_row, dict) else schema_row[0]
+
+        channel_breakdown = []
+        try:
+            cur.execute(
+                "SELECT COALESCE(channel, 'Unknown') AS channel, COUNT(*) AS count, "
+                "COALESCE(ROUND(SUM(amount), 2), 0) AS volume "
+                "FROM transactions GROUP BY 1 ORDER BY count DESC;"
+            )
+            channel_breakdown = [
+                {
+                    "channel": r["channel"],
+                    "count": int(r["count"]),
+                    "volume": float(r["volume"]),
+                }
+                for r in cur.fetchall()
+            ]
+        except Exception:
+            conn.rollback()
+
+        def _serialize_rows(rows):
+            out = []
+            for r in rows:
+                out.append(
+                    {
+                        k: (
+                            float(v)
+                            if hasattr(v, "as_tuple")
+                            else (v.isoformat() if hasattr(v, "isoformat") else v)
+                        )
+                        for k, v in r.items()
+                    }
+                )
+            return out
+
+        cur.execute(
+            "SELECT customer_id, name, city, state, occupation, annual_income, credit_score "
+            "FROM customers ORDER BY customer_id LIMIT 10;"
+        )
+        sample_customers = _serialize_rows(cur.fetchall())
+
+        cur.execute(
+            "SELECT account_id, customer_id, branch_id, account_type, balance, open_date, status "
+            "FROM accounts ORDER BY account_id LIMIT 10;"
+        )
+        sample_accounts = _serialize_rows(cur.fetchall())
+
+        cur.execute(
+            "SELECT transaction_id, account_id, txn_date, txn_type, amount, channel, merchant_category "
+            "FROM transactions ORDER BY txn_date DESC, transaction_id DESC LIMIT 10;"
+        )
+        sample_transactions = _serialize_rows(cur.fetchall())
+
+        cur.execute(
+            "SELECT loan_id, customer_id, loan_type, loan_amount, interest_rate, term_months, status "
+            "FROM loans ORDER BY loan_amount DESC LIMIT 10;"
+        )
+        sample_loans = _serialize_rows(cur.fetchall())
+
+        cur.execute(
+            "SELECT card_txn_id, card_id, txn_date, merchant_category, amount, is_fraud "
+            "FROM card_transactions WHERE is_fraud = 1 ORDER BY txn_date DESC, amount DESC LIMIT 10;"
+        )
+        sample_fraud = _serialize_rows(cur.fetchall())
+
+        cur.execute(
+            "SELECT branch_id, branch_name, city, state, opened_date, ifsc_code "
+            "FROM branches ORDER BY branch_id LIMIT 10;"
+        )
+        sample_branches = _serialize_rows(cur.fetchall())
+
+        sample_c360 = []
+        try:
+            cur.execute(
+                "SELECT name, total_accounts, total_deposit_balance, total_loans, total_cards, "
+                "lifetime_transactions, customer_segment "
+                "FROM customer_360 ORDER BY total_deposit_balance DESC LIMIT 10;"
+            )
+            sample_c360 = _serialize_rows(cur.fetchall())
+        except Exception:
+            conn.rollback()
+
+        cur.close()
+        conn.close()
+        return {
+            "available": True,
+            "active_schema": active_schema,
+            "kpis": kpis,
+            "table_counts": table_counts,
+            "customer_segments": segments,
+            "channel_breakdown": channel_breakdown,
+            "pipeline_run": pipeline_run,
+            "pipeline_runs": pipeline_runs_history,
+            "samples": {
+                "customers": sample_customers,
+                "accounts": sample_accounts,
+                "transactions": sample_transactions,
+                "c360": sample_c360,
+                "loans": sample_loans,
+                "fraud": sample_fraud,
+                "branches": sample_branches,
+            },
+        }
+    except Exception as exc:
+        logger.error(f"Failed to load live dashboard metrics: {exc}")
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"available": False, "detail": str(exc)},
+        )

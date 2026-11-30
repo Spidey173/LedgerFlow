@@ -9,6 +9,11 @@ from utils.file_handler import read_csv_safe, save_curated_and_bad
 from utils.logger import log_pipeline_summary
 
 
+def _normalize_pk_series(series: pd.Series) -> pd.Series:
+    """Normalize PK values to canonical strings so int64 (1) and float64 (1.0) match."""
+    return series.astype(str).str.strip().str.replace(r"^([+-]?\d+)\.0+$", r"\1", regex=True)
+
+
 def _apply_cross_chunk_duplicate_check(
     df: pd.DataFrame,
     pk_col: str,
@@ -17,22 +22,27 @@ def _apply_cross_chunk_duplicate_check(
     """
     Quarantine rows whose PK was already emitted as clean in a prior chunk.
 
-    Returns (remaining_df, cross_chunk_bad_df).  ``seen_ids`` is mutated
-    in-place: IDs in this chunk that are *not* duplicates are added to it.
+    Returns (remaining_df, cross_chunk_bad_df). ``seen_ids`` is NOT mutated
+    here; the caller adds validated clean PKs after ``validate_fn`` runs so
+    rows that fail validation or have missing PKs never pollute ``seen_ids``.
 
     Design note: within-chunk duplicates are caught by the validator via
-    ``df.duplicated(..., keep=False)``.  That already rejects *all* copies
-    of a repeated ID inside one chunk.  This helper only catches the case
-    where the *first* occurrence was clean (emitted in chunk N) and a later
-    occurrence arrives in chunk N+1 or later.
+    ``df.duplicated(..., keep=False)`` (rejecting all copies inside one chunk).
+    Cross-chunk duplicates use keep-first semantics because chunk N is already
+    streamed to curated CSV before chunk N+1 is read: only later occurrences
+    matching a previously emitted clean PK are quarantined here.
+    Null/blank PKs are skipped so the per-chunk validator classifies them under
+    ``Schema Integrity``.
     """
     from validation.dlq import build_dlq_row
 
     if pk_col not in df.columns:
         return df, pd.DataFrame()
 
-    pk_series = df[pk_col].astype(str).str.strip()
-    is_cross_dup = pk_series.isin(seen_ids)
+    raw_pk = df[pk_col]
+    pk_series = _normalize_pk_series(raw_pk)
+    non_empty = raw_pk.notna() & (pk_series != "") & (~pk_series.str.lower().isin({"nan", "none"}))
+    is_cross_dup = non_empty & pk_series.isin(seen_ids)
 
     bad_rows = []
     for idx in df.index[is_cross_dup]:
@@ -47,11 +57,7 @@ def _apply_cross_chunk_duplicate_check(
         )
 
     cross_bad = pd.DataFrame(bad_rows) if bad_rows else pd.DataFrame()
-
-    # Only add IDs from this chunk that survived (not already-dup) to seen set
     surviving = df[~is_cross_dup]
-    new_ids = set(pk_series[~is_cross_dup].tolist())
-    seen_ids.update(new_ids)
 
     return surviving, cross_bad
 
@@ -142,7 +148,7 @@ def run_entity_pipeline(
 
             # Update seen_pks with the PKs of rows that passed validation in this chunk
             if pk_col and not good_chunk.empty and pk_col in good_chunk.columns:
-                seen_pks.update(good_chunk[pk_col].astype(str).str.strip().tolist())
+                seen_pks.update(_normalize_pk_series(good_chunk[pk_col]).tolist())
 
             clean_chunk = transform_fn(good_chunk)
 

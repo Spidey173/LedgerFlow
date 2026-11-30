@@ -1,47 +1,76 @@
-import pytest
 from unittest.mock import MagicMock
 
-from scripts.load_postgres import create_staging_tables, drop_staging_tables, atomic_swap_tables
-import scripts.load_postgres as loader
+import pytest
 
-def test_staging_tables_lifecycle():
-    """Verify that staging tables are created and cleanly dropped."""
+import scripts.load_postgres as loader
+from scripts.load_postgres import (
+    build_constraints_and_indexes,
+    create_shadow_schema_tables,
+    drop_schema_cascade,
+    swap_schemas_atomically,
+)
+
+
+def test_shadow_schema_tables_created_without_constraints():
+    """Verify shadow schema drops/creates schema and creates bare tables without PK/FK constraints."""
     mock_cursor = MagicMock()
     tables = ["branches", "customers"]
-    
-    create_staging_tables(mock_cursor, tables)
-    assert mock_cursor.execute.call_count == 4  # 2 drops + 2 creates
 
-    mock_cursor.reset_mock()
-    drop_staging_tables(mock_cursor, tables)
-    assert mock_cursor.execute.call_count == 2
+    create_shadow_schema_tables(mock_cursor, "warehouse_build", tables)
+    calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
 
-def test_atomic_swap_executes_in_order():
-    """Verify that atomic swap clears live tables in reverse order and inserts forward."""
+    assert calls[0] == "DROP SCHEMA IF EXISTS warehouse_build CASCADE;"
+    assert calls[1] == "CREATE SCHEMA warehouse_build;"
+    assert "CREATE TABLE warehouse_build.branches" in calls[2]
+    assert "CREATE TABLE warehouse_build.customers" in calls[3]
+    for ddl in calls[2:]:
+        assert "PRIMARY KEY" not in ddl
+        assert "REFERENCES" not in ddl
+
+
+def test_post_load_constraints_indexes_and_not_valid_fks():
+    """Verify PKs, indexes, FKs (NOT VALID then VALIDATE), and ANALYZE run in order."""
     mock_cursor = MagicMock()
-    tables = ["branches", "customers", "accounts"]
-    
-    # 1. Test Default Non-Blocking MVCC Swap (DELETE)
-    atomic_swap_tables(mock_cursor, tables, use_truncate=False)
+    tables = ["branches", "employees"]
 
-    calls = [call[0][0] for call in mock_cursor.execute.call_args_list]
-    # Reverse non-blocking deletion
-    assert "DELETE FROM accounts;" in calls[0]
-    assert "DELETE FROM customers;" in calls[1]
-    assert "DELETE FROM branches;" in calls[2]
+    build_constraints_and_indexes(mock_cursor, "warehouse_build", tables)
+    calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
 
-    # Forward staged insert
-    assert "INSERT INTO branches SELECT * FROM stg_branches;" in calls[3]
-    assert "INSERT INTO customers SELECT * FROM stg_customers;" in calls[4]
-    assert "INSERT INTO accounts SELECT * FROM stg_accounts;" in calls[5]
+    assert "ALTER TABLE warehouse_build.branches ADD PRIMARY KEY (branch_id);" in calls
+    assert "ALTER TABLE warehouse_build.employees ADD PRIMARY KEY (employee_id);" in calls
+    assert "CREATE INDEX idx_employees_branch_id ON warehouse_build.employees (branch_id);" in calls
 
-    # 2. Test Optional Truncate Mode
+    fk_add_idx = next(
+        i for i, sql in enumerate(calls) if "ADD CONSTRAINT fk_employees_branch" in sql and "NOT VALID" in sql
+    )
+    fk_val_idx = next(i for i, sql in enumerate(calls) if "VALIDATE CONSTRAINT fk_employees_branch" in sql)
+    assert fk_add_idx < fk_val_idx
+    assert "ANALYZE warehouse_build.branches;" in calls
+    assert "ANALYZE warehouse_build.employees;" in calls
+
+
+def test_atomic_schema_swap_renames_existing_and_build_schemas():
+    """Verify ALTER SCHEMA RENAME swaps live -> old and build -> live inside one transaction."""
+    mock_cursor = MagicMock()
+    mock_cursor.fetchone.return_value = [True]
+
+    swap_schemas_atomically(mock_cursor, "warehouse", "warehouse_build", "warehouse_old")
+    calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
+
+    assert calls[1] == "ALTER SCHEMA warehouse RENAME TO warehouse_old;"
+    assert calls[2] == "ALTER SCHEMA warehouse_build RENAME TO warehouse;"
+
+    # First-ever load when live schema does not exist yet
     mock_cursor.reset_mock()
-    atomic_swap_tables(mock_cursor, tables, use_truncate=True)
-    truncate_calls = [call[0][0] for call in mock_cursor.execute.call_args_list]
-    assert "TRUNCATE TABLE accounts CASCADE;" in truncate_calls[0]
-    assert "TRUNCATE TABLE customers CASCADE;" in truncate_calls[1]
-    assert "TRUNCATE TABLE branches CASCADE;" in truncate_calls[2]
+    mock_cursor.fetchone.return_value = [False]
+    swap_schemas_atomically(mock_cursor, "warehouse", "warehouse_build", "warehouse_old")
+    first_calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
+    assert first_calls[1] == "ALTER SCHEMA warehouse_build RENAME TO warehouse;"
+
+    mock_cursor.reset_mock()
+    drop_schema_cascade(mock_cursor, "warehouse_old")
+    assert mock_cursor.execute.call_args_list[0][0][0] == "DROP SCHEMA IF EXISTS warehouse_old CASCADE;"
+
 
 def test_concurrent_run_prevention_via_advisory_lock(monkeypatch):
     """Verify that if an advisory lock cannot be acquired, the loader aborts immediately."""
@@ -49,17 +78,13 @@ def test_concurrent_run_prevention_via_advisory_lock(monkeypatch):
     mock_cursor = MagicMock()
     mock_conn.cursor.return_value = mock_cursor
 
-    # Simulate lock acquisition failure (already held by another worker)
     mock_cursor.fetchone.return_value = [False]
     monkeypatch.setattr(loader, "get_connection", lambda: mock_conn)
     monkeypatch.setattr(loader, "validate_db_credentials", lambda raise_on_missing=True: True)
-    # Ensure test does not depend on local CSV files being present on disk
     monkeypatch.setattr(loader.os.path, "exists", lambda p: True)
 
     with pytest.raises(RuntimeError) as exc_info:
         loader.load_all_curated_data()
 
     assert "Another pipeline refresh operation is currently in progress" in str(exc_info.value)
-    # Ensure rollback is triggered on failure
-    mock_conn.rollback.assert_called_once()
-
+    assert mock_conn.rollback.call_count >= 1

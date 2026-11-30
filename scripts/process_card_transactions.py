@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from transformation.card_transaction_transform import transform_card_transactions
 from utils.config import (
     CARD_TRANSACTIONS_BAD,
+    CARD_TRANSACTIONS_CHUNKSIZE,
     CARD_TRANSACTIONS_CURATED,
     CARD_TRANSACTIONS_RAW,
     CARDS_CURATED,
@@ -22,7 +23,7 @@ def run_card_transactions_pipeline(
     cards_curated_path: str = CARDS_CURATED,
     curated_path: str = CARD_TRANSACTIONS_CURATED,
     bad_path: str = CARD_TRANSACTIONS_BAD,
-    chunksize: int = 300000,
+    chunksize: int = CARD_TRANSACTIONS_CHUNKSIZE,
 ):
     return run_entity_pipeline(
         pipeline_name="process_card_transactions",
