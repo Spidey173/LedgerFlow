@@ -1,4 +1,8 @@
-"""Deterministic synthetic banking dataset generator with explicit fault injection."""
+"""Deterministic synthetic banking dataset generator with explicit fault injection.
+
+Note: The ~8% injected fault rate and ~92% clean pass rate are by construction
+(``_allocate_fault_counts`` targets ``round(total_rows * 0.08)`` faults per table).
+"""
 
 import argparse
 import csv

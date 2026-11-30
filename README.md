@@ -3,8 +3,8 @@
 [![CI Pipeline](https://github.com/Spidey173/LedgerFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/Spidey173/LedgerFlow/actions/workflows/ci.yml)
 
 **LedgerFlow** validates 10 relational banking datasets in topological order, enforcing exact `decimal.Decimal` monetary arithmetic and routing malformed rows to an audited Dead Letter Queue (DLQ).  
-Clean rows bulk-load into PostgreSQL 16 via `COPY` into `stg_*` staging tables with single-transaction swaps and `pipeline_runs` lineage tracking.  
-A FastAPI service exposes RBAC-protected REST endpoints, live `/health` and `/health/ready` DB probes, a dynamic DLQ audit report, and an executive dashboard.
+Clean rows bulk-load into a shadow schema (`warehouse_build`) in PostgreSQL 16 via `COPY` without constraints, build PKs, indexes, and FKs (`NOT VALID` then `VALIDATE`) afterwards, and swap into the live `warehouse` schema via `ALTER SCHEMA ... RENAME` inside one short transaction so **readers are not blocked** (proven by `test_real_postgres_non_blocking_concurrent_readers`), with `public.pipeline_runs` lineage tracking.  
+A FastAPI service exposes RBAC-protected REST endpoints, live `/health` and `/health/ready` DB probes, a dynamic DLQ audit report, and a DB-backed executive dashboard.
 
 🔗 **[Live Executive Dashboard](https://ledgerflow17.vercel.app/)** | 📑 **[DLQ Audit Report](https://ledgerflow17.vercel.app/audit-report)** | ⚡ **[Swagger API Docs](https://ledgerflow17.vercel.app/docs)** | 📦 **[GitHub Repository](https://github.com/Spidey173/LedgerFlow)**
 
@@ -21,9 +21,9 @@ flowchart LR
     GEN["Deterministic Generator<br/>(generate_synthetic_data.py)"] -->|"Raw CSVs + fault_manifest.json"| VAL["Topological Validation & Decimal Checks"]
     VAL -->|"Valid Rows"| CUR["Curated CSVs (data/curated/)"]
     VAL -->|"Rejected Rows + Audit Metadata"| DLQ["Dead Letter Queue (data/bad_records/*_bad.csv)"]
-    CUR -->|"PostgreSQL COPY"| STG["Staging Tables (stg_*)"]
-    STG -->|"Advisory Lock + Single-Tx Swap + pipeline_runs"| PG[("PostgreSQL 16 Warehouse")]
-    PG --> API["FastAPI Service (/health, /health/ready, REST API, /docs)"]
+    CUR -->|"Bulk COPY (no constraints)"| SHD["Shadow Schema (warehouse_build)"]
+    SHD -->|"PK/Idx/FK Validate + ALTER SCHEMA RENAME (non-blocking)"| PG[("PostgreSQL 16 (warehouse)")]
+    PG -->|"search_path=warehouse,public"| API["FastAPI Service (/health, /dashboard-metrics, REST API)"]
     CUR --> REP["Audit Report Generator (/audit-report)"]
     DLQ --> REP
     API --> UI["Executive Dashboard (/)"]
@@ -51,11 +51,12 @@ make demo
 
 ---
 
-## 🧪 Fault-Injection Results
+## 🧪 Fault-Injection Generator & Results
 
 Generated via `python3 scripts/generate_synthetic_data.py --scale 5868950 --seed 42` and verified with `python3 scripts/run_pipeline.py`:
+- **Synthetic design note:** The **~8% fault rate and ~92% pass rate are by construction** — `_allocate_fault_counts()` intentionally allocates `round(total_rows * 0.08)` malformed rows per table (including `cross_chunk_duplicate_id` rows spanning the pipeline's chunk boundaries for `transactions`, `loan_payments`, and `card_transactions`) and leaves the remaining ~92% clean so recall and false-positive rate can be measured deterministically.
 - **Total raw rows:** `5,868,950` (`5,399,434` clean rows, `469,516` injected faults)
-- **Result:** `469,516` injected = `469,516` caught, `0` false positives across all 10 tables
+- **Result:** `469,516` injected = `469,516` caught, `0` false positives across all 10 tables (including cross-chunk PK duplicates)
 
 <details>
 <summary><strong>Expand full 70-rule fault-injection table (Injected / Caught / False Positives)</strong></summary>
@@ -143,15 +144,17 @@ Generated via `python3 scripts/generate_synthetic_data.py --scale 5868950 --seed
 **Command:** `python3 scripts/benchmark.py --runs 3`
 
 - **Machine:** Darwin 27.2.0 (arm64), Apple M1 (8 logical cores), 8 GB RAM, Python 3.14.6
-- **Database:** PostgreSQL 16.16 (Docker container, staged `COPY` + single-tx `DELETE`/`INSERT` swap + `VACUUM ANALYZE`)
+- **Database:** PostgreSQL 16.15 (shadow-schema bulk `COPY` -> post-load PK/indexes/FK `NOT VALID`+`VALIDATE`+`ANALYZE` -> `ALTER SCHEMA RENAME` swap; readers are not blocked)
 - **Dataset:** 5,868,950 raw rows -> 5,399,434 curated rows + 469,516 DLQ rows
 
-| Run | Read (s) | Validate + Transform (s) | Write CSV (s) | COPY into `stg_*` (s) | Swap (s) | VACUUM (s) | Total (s) | COPY Rate (rows/s) | End-to-End (rows/s) |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Run 1 | 3.73 | 28.51 | 8.37 | 4.19 | 70.83 | 2.58 | 118.20 | 1,289,113 | 49,653 |
-| Run 2 | 4.06 | 27.45 | 8.73 | 4.44 | 93.90 | 13.45 | 152.03 | 1,216,917 | 38,603 |
-| Run 3 | 3.81 | 27.06 | 8.47 | 4.50 | 90.66 | 12.10 | 146.59 | 1,200,321 | 40,036 |
-| **Median** | **3.81** | **27.45** | **8.47** | **4.44** | **90.66** | **12.10** | **146.59** | **1,216,917** | **40,036** |
+| Run | Read (s) | Validate + Transform (s) | Write CSV (s) | COPY into build schema (s) | PK + Indexes + FK Validate + ANALYZE (s) | Schema Swap (s) | Old Schema Drop (s) | DB Load Subtotal (s) | End-to-End Total (s) | COPY Rate (rows/s) | End-to-End (rows/s) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Run 1 | 3.86 | 45.56 | 8.28 | 7.87 | 8.41 | 0.1311 | 0.00 | 16.41 | 74.11 | 686,480 | 79,193 |
+| Run 2 | 3.71 | 43.10 | 7.70 | 8.17 | 10.25 | 0.2706 | 1.14 | 19.84 | 74.36 | 660,524 | 78,930 |
+| Run 3 | 3.70 | 42.01 | 7.55 | 7.15 | 8.65 | 0.2508 | 1.15 | 17.20 | 70.46 | 754,660 | 83,295 |
+| **Median** | **3.71** | **43.10** | **7.70** | **7.87** | **8.65** | **0.2508** | **1.14** | **17.20** | **74.11** | **686,480** | **79,193** |
+
+*(Previous `stg_*` -> `DELETE`/`INSERT SELECT` + `VACUUM` baseline was `146.59s` median end-to-end / `107.20s` DB load; shadow-schema swap cuts DB load by ~6.2x and end-to-end time by ~2x while keeping readers unblocked.)*
 
 ---
 
@@ -163,16 +166,16 @@ pip install -r requirements-dev.txt
 
 # 2. Run linter and test suite
 make lint          # ruff check .
-pytest -v tests/   # Local without DB: 65 passed, 4 skipped (needs live Postgres)
+pytest -v tests/   # Runs unit suite locally; live Postgres integration tests run when DB is reachable
 ```
 
-In CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)), `ruff check .` and unit tests run on **Python 3.11 and 3.12**, and a dedicated **PostgreSQL 16** service job runs all 4 tests in `tests/test_postgres_integration.py` with 0 skips.
+In CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)), `ruff check .` and unit tests run on **Python 3.11 and 3.12**, and a dedicated **PostgreSQL 16** service job runs `tests/test_postgres_integration.py` with 0 skips (see the CI badge above for live status).
 
 ---
 
 ## ⚠️ Known Limitations
 
-- **Full Reload on Every Run:** `scripts/load_postgres.py` executes `DELETE` + `INSERT` from `stg_*` across all 10 tables per refresh, generating full-table WAL writes and requiring `VACUUM ANALYZE`.
+- **Full Reload via Shadow Schema:** `scripts/load_postgres.py` rebuilds all 10 tables in a shadow schema (`warehouse_build`) and swaps via `ALTER SCHEMA ... RENAME` (readers are not blocked during the build or swap, and no `VACUUM` is needed, though full-table rebuild still requires ~2x temporary disk space during the load).
 - **Within-Chunk vs. Cross-Chunk Duplicate PK Semantics:** Within a single chunk (and for non-chunked tables), duplicate primary keys are quarantined using `keep=False` (all copies are rejected to DLQ). Across chunks in streaming tables (`transactions`, `loan_payments`, `card_transactions` at `250k`/`200k`/`300k` rows), `run_entity_pipeline` uses keep-first semantics because chunk *N* is already written to curated CSV before chunk *N+1* is read: the first clean occurrence remains in curated and subsequent occurrences in later chunks are quarantined under `Primary Key Constraint`.
 - **No Incremental Upserts / CDC:** Watermark-based delta merges (`INSERT ... ON CONFLICT`) and partition swapping are not implemented.
 - **No Schema Evolution:** `sql/schema/create_tables.sql` uses `DROP TABLE ... CASCADE` + `CREATE TABLE` with no migration tool (Alembic/Flyway).
