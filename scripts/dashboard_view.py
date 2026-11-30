@@ -152,25 +152,61 @@ def render_dashboard_html() -> str:
 
         .intro-text p { font-size: 14px; color: var(--text-muted); }
 
+        .status-cluster { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
         .system-status {
-            display: flex;
+            display: inline-flex;
             align-items: center;
             gap: 8px;
-            font-size: 12px;
+            font-size: 12.5px;
             font-weight: 600;
             color: var(--green);
-            background-color: #EBFBEE;
-            border: 1px solid #D3F9D8;
+            background-color: #F0FDF4;
+            border: 1px solid #BBF7D0;
             padding: 6px 12px;
-            border-radius: 4px;
+            border-radius: 9999px;
         }
+
+        .system-status.offline { color: var(--red-primary); background-color: #FEF2F2; border-color: #FECACA; }
 
         .status-dot {
             width: 8px;
             height: 8px;
-            background-color: var(--green);
+            background-color: #22C55E;
             border-radius: 50%;
+            box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
         }
+
+        .system-status.offline .status-dot { background-color: #EF4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.2); }
+
+        .refresh-btn {
+            background: #F8FAFC;
+            border: 1px solid var(--border-color);
+            color: var(--text-body);
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 12.5px;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        .refresh-btn:hover { background: #F1F5F9; border-color: #CBD5E1; color: var(--text-title); }
+
+        .offline-callout {
+            display: none;
+            background: #FFFBEB;
+            border: 1px solid #FDE68A;
+            border-left: 4px solid #D97706;
+            border-radius: 8px;
+            padding: 13px 18px;
+            margin-bottom: 20px;
+            font-size: 13px;
+            color: #78350F;
+        }
+
+        .offline-callout.visible { display: block; }
+        .offline-callout code { background: rgba(217, 119, 6, 0.12); padding: 2px 6px; border-radius: 4px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; }
 
         .kpi-grid {
             display: grid;
@@ -221,44 +257,63 @@ def render_dashboard_html() -> str:
 
         .charts-row {
             display: grid;
-            grid-template-columns: 2.1fr 1fr;
-            gap: 18px;
+            grid-template-columns: 1.6fr 1fr 1fr;
+            gap: 16px;
             margin-bottom: 22px;
         }
 
-        @media (max-width: 1100px) { .charts-row { grid-template-columns: 1fr; } }
+        @media (max-width: 1200px) { .charts-row { grid-template-columns: 1fr 1fr; } }
+        @media (max-width: 768px) { .charts-row { grid-template-columns: 1fr; } }
 
         .chart-card {
             background: var(--bg-card);
             border: 1px solid var(--border-color);
-            border-radius: 6px;
-            padding: 20px 22px;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+            border-radius: 8px;
+            padding: 18px 20px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.04);
         }
 
         .chart-header {
             display: flex;
             justify-content: space-between;
-            align-items: center;
-            margin-bottom: 16px;
-            padding-bottom: 12px;
+            align-items: baseline;
+            margin-bottom: 14px;
+            padding-bottom: 10px;
             border-bottom: 1px solid var(--border-subtle);
+            gap: 8px;
         }
 
-        .chart-header h3 { font-size: 15px; font-weight: 700; color: var(--text-title); }
-        .chart-header .chart-meta { font-size: 12px; color: var(--text-muted); }
+        .chart-header h3 { font-size: 14.5px; font-weight: 700; color: var(--text-title); }
+        .chart-header .chart-meta { font-size: 11.5px; color: var(--text-muted); }
 
         .chart-container {
             position: relative;
-            height: 330px;
+            height: 290px;
             width: 100%;
         }
+
+        .chart-empty {
+            display: none;
+            position: absolute;
+            inset: 0;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 18px;
+            color: var(--text-muted);
+            font-size: 13px;
+            background: rgba(248, 250, 252, 0.92);
+            border-radius: 6px;
+            border: 1px dashed #CBD5E1;
+        }
+
+        .chart-empty.visible { display: flex; }
 
         .pipeline-flow {
             background: var(--bg-card);
             border: 1px solid var(--border-color);
-            border-radius: 6px;
-            padding: 20px 24px;
+            border-radius: 8px;
+            padding: 18px 22px;
             margin-bottom: 22px;
         }
 
@@ -303,14 +358,14 @@ def render_dashboard_html() -> str:
         .table-section {
             background: var(--bg-card);
             border: 1px solid var(--border-color);
-            border-radius: 6px;
+            border-radius: 8px;
             overflow: hidden;
             box-shadow: 0 1px 3px rgba(0,0,0,0.03);
-            margin-bottom: 32px;
+            margin-bottom: 22px;
         }
 
         .table-toolbar {
-            padding: 16px 20px;
+            padding: 15px 20px;
             background: #FFFFFF;
             border-bottom: 1px solid var(--border-color);
             display: flex;
@@ -321,8 +376,15 @@ def render_dashboard_html() -> str:
         }
 
         .table-title { font-size: 15px; font-weight: 700; color: var(--text-title); }
-
-        .tab-buttons { display: flex; gap: 6px; }
+        .toolbar-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .search-input { padding: 6px 11px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 12.5px; font-family: inherit; color: var(--text-title); background: #F8FAFC; min-width: 185px; outline: none; }
+        .search-input:focus { border-color: var(--red-primary); background: #FFFFFF; }
+        .pill { display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 11px; font-weight: 600; font-family: 'IBM Plex Sans', sans-serif; }
+        .pill-green { background: #F0FDF4; color: #15803D; border: 1px solid #BBF7D0; }
+        .pill-amber { background: #FFFBEB; color: #B45309; border: 1px solid #FDE68A; }
+        .pill-red { background: #FEF2F2; color: #A61C1C; border: 1px solid #FECACA; }
+        .pill-slate { background: #F1F5F9; color: #475569; border: 1px solid #E2E8F0; }
+        .tab-buttons { display: flex; gap: 5px; flex-wrap: wrap; }
 
         .tab-btn {
             background: #EDF2F7;
@@ -405,27 +467,35 @@ def render_dashboard_html() -> str:
         <section class="intro-banner">
             <div class="intro-text">
                 <h1>Banking Data Pipeline &amp; Analytical Warehouse</h1>
-                <p id="introSubtitle">Topological Batch ETL, Dead Letter Queue (DLQ) Auditing, and Live PostgreSQL Warehouse Metrics.</p>
+                <p id="introSubtitle">Topological Batch ETL, Exact Decimal Validation, Audited DLQ, and Non-Blocking Shadow-Schema Swaps.</p>
             </div>
-            <div class="system-status">
-                <span class="status-dot" id="dbStatusDot"></span>
-                <span id="dbStatusText">Checking PostgreSQL Warehouse...</span>
+            <div class="status-cluster">
+                <div class="system-status" id="statusPill">
+                    <span class="status-dot" id="dbStatusDot"></span>
+                    <span id="dbStatusText">Checking PostgreSQL Warehouse...</span>
+                </div>
+                <button class="refresh-btn" id="refreshBtn">↻ Refresh</button>
             </div>
         </section>
 
-        <div class="synthetic-notice-banner" style="background: linear-gradient(135deg, rgba(239, 68, 68, 0.12) 0%, rgba(185, 28, 28, 0.08) 100%); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 12px; padding: 14px 20px; margin-bottom: 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+        <div class="synthetic-notice-banner" style="background: #FFFDFD; border: 1px solid #FECACA; border-radius: 8px; padding: 12px 18px; margin-bottom: 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
             <div style="display: flex; align-items: center; gap: 12px;">
-                <span style="font-size: 20px;">🛡️</span>
+                <span style="font-size: 18px;">🛡️</span>
                 <div>
-                    <strong style="color: #f87171; font-size: 13.5px; text-transform: uppercase; letter-spacing: 0.04em;">Notice: Synthetic Demo Data Environment</strong>
-                    <p style="margin: 2px 0 0 0; color: #4A5568; font-size: 12.5px; line-height: 1.4;">
-                        All customer names, accounts, balances, loan portfolios, and transaction records displayed on this dashboard and warehouse are <strong>synthetically generated for demonstration and load-testing purposes</strong>. No real banking customer or financial account data is stored or processed.
+                    <strong style="color: #A61C1C; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;">Synthetic Demo Environment</strong>
+                    <p style="margin: 2px 0 0 0; color: #334155; font-size: 12.5px; line-height: 1.4;">
+                        All customer names, accounts, balances, loans, and transactions are deterministically synthesized for ETL fault-injection and load benchmarking. No real banking data is stored.
                     </p>
                 </div>
             </div>
-            <span id="datasetBadge" style="font-size: 11px; color: #94a3b8; background: rgba(15, 23, 42, 0.85); padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.08); white-space: nowrap;">
-                Synthetic Workload • Live DB
+            <span id="datasetBadge" style="font-size: 11.5px; font-family: 'IBM Plex Mono', monospace; color: #334155; background: #F8FAFC; padding: 4px 10px; border-radius: 6px; border: 1px solid #E2E8F0; white-space: nowrap;">
+                Schema: — • Live DB
             </span>
+        </div>
+
+        <div class="offline-callout" id="offlineCallout">
+            <strong>PostgreSQL warehouse is not connected to this deployment.</strong>
+            All metrics on this dashboard are queried live from PostgreSQL (never hardcoded). Configure your database connection and run <code>python3 scripts/load_postgres.py --analytics</code>, or run <code>make demo</code> locally to view live data.
         </div>
 
         <section class="kpi-grid">
@@ -464,52 +534,65 @@ def render_dashboard_html() -> str:
         <section class="charts-row">
             <div class="chart-card">
                 <div class="chart-header">
-                    <h3>Warehouse Curated Row Counts by Table</h3>
-                    <span class="chart-meta">Live PostgreSQL Query</span>
+                    <h3>Curated Rows by Warehouse Table</h3>
+                    <span class="chart-meta">Live DB Counts</span>
                 </div>
                 <div class="chart-container">
                     <canvas id="ingestionBarChart"></canvas>
+                    <div class="chart-empty" id="barEmpty">Connect PostgreSQL to render live table counts.</div>
                 </div>
             </div>
 
             <div class="chart-card">
                 <div class="chart-header">
                     <h3>Customer Risk Portfolio</h3>
-                    <span class="chart-meta">Credit Score Segments (DB)</span>
+                    <span class="chart-meta">Credit Score Tiers</span>
                 </div>
                 <div class="chart-container">
                     <canvas id="segmentDoughnutChart"></canvas>
+                    <div class="chart-empty" id="pieEmpty">Connect PostgreSQL to render risk segments.</div>
+                </div>
+            </div>
+
+            <div class="chart-card">
+                <div class="chart-header">
+                    <h3>Transactions by Channel</h3>
+                    <span class="chart-meta">Live Volume Split</span>
+                </div>
+                <div class="chart-container">
+                    <canvas id="channelBarChart"></canvas>
+                    <div class="chart-empty" id="channelEmpty">Connect PostgreSQL to render channel volume.</div>
                 </div>
             </div>
         </section>
 
         <section class="pipeline-flow">
-            <div class="flow-headline">End-to-End Enterprise Architecture</div>
+            <div class="flow-headline">Pipeline &amp; Non-Blocking Load Architecture</div>
             <div class="flow-grid">
                 <div class="flow-box">
                     <div class="flow-num">Stage 01</div>
-                    <div class="flow-name">Secure Payload</div>
-                    <div class="flow-detail">AES-256 Protected ZIP</div>
+                    <div class="flow-name">Synthetic Generator</div>
+                    <div class="flow-detail">10 Relational CSVs + Fault Manifest</div>
                 </div>
                 <div class="flow-box">
                     <div class="flow-num">Stage 02</div>
-                    <div class="flow-name">AWS SSM Key</div>
-                    <div class="flow-detail">KMS SecureString Decryption</div>
+                    <div class="flow-name">Validation &amp; DLQ</div>
+                    <div class="flow-detail">Decimal Math, FKs &amp; Cross-Chunk PK</div>
                 </div>
                 <div class="flow-box">
                     <div class="flow-num">Stage 03</div>
-                    <div class="flow-name">AWS S3 Bronze</div>
-                    <div class="flow-detail">Raw Object Storage</div>
+                    <div class="flow-name">Shadow-Schema COPY</div>
+                    <div class="flow-detail">Bulk COPY into Bare Tables</div>
                 </div>
                 <div class="flow-box">
                     <div class="flow-num">Stage 04</div>
-                    <div class="flow-name">Data Quality</div>
-                    <div class="flow-detail">Schema, FK, Domain &amp; Decimal DLQ</div>
+                    <div class="flow-name">Post-Load Constraints</div>
+                    <div class="flow-detail">PKs, Indexes &amp; FK Validate</div>
                 </div>
                 <div class="flow-box">
                     <div class="flow-num">Stage 05</div>
-                    <div class="flow-name">PostgreSQL</div>
-                    <div class="flow-detail">Shadow-Schema Swap &amp; Analytics</div>
+                    <div class="flow-name">Atomic Schema Swap</div>
+                    <div class="flow-detail">ALTER SCHEMA RENAME (Zero Blocking)</div>
                 </div>
             </div>
         </section>
@@ -517,16 +600,44 @@ def render_dashboard_html() -> str:
         <section class="table-section">
             <div class="table-toolbar">
                 <div class="table-title">Live Warehouse Data Explorer</div>
-                <div class="tab-buttons">
-                    <button class="tab-btn active" onclick="switchTable('customers', this)">Customers</button>
-                    <button class="tab-btn" onclick="switchTable('accounts', this)">Accounts</button>
-                    <button class="tab-btn" onclick="switchTable('transactions', this)">Transactions</button>
-                    <button class="tab-btn" onclick="switchTable('c360', this)">Customer 360</button>
+                <div class="toolbar-controls">
+                    <input type="text" id="explorerSearch" class="search-input" placeholder="Filter visible rows...">
+                    <div class="tab-buttons">
+                        <button class="tab-btn active" data-tab="customers">Customers</button>
+                        <button class="tab-btn" data-tab="accounts">Accounts</button>
+                        <button class="tab-btn" data-tab="transactions">Transactions</button>
+                        <button class="tab-btn" data-tab="c360">Customer 360</button>
+                        <button class="tab-btn" data-tab="loans">Loans</button>
+                        <button class="tab-btn" data-tab="fraud">Fraud Alerts</button>
+                        <button class="tab-btn" data-tab="branches">Branches</button>
+                    </div>
                 </div>
             </div>
             <div class="table-wrapper">
                 <table id="dataTable">
                     <tbody><tr><td>Loading live warehouse records...</td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="table-section">
+            <div class="table-toolbar">
+                <div class="table-title">Recent Pipeline Runs (public.pipeline_runs)</div>
+                <span id="runsCountBadge" class="pill pill-slate">Live Lineage</span>
+            </div>
+            <div class="table-wrapper">
+                <table id="runsTable">
+                    <thead>
+                        <tr>
+                            <th>Run ID</th>
+                            <th>Timestamp</th>
+                            <th>Rows Loaded</th>
+                            <th>Git SHA</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr><td colspan="4">Loading pipeline run history...</td></tr>
+                    </tbody>
                 </table>
             </div>
         </section>
@@ -632,7 +743,25 @@ def render_dashboard_html() -> str:
             }
         });
 
-        let liveSamples = { customers: [], accounts: [], transactions: [], c360: [] };
+        const channelChart = new Chart(document.getElementById('channelBarChart').getContext('2d'), {
+            type: 'bar',
+            data: { labels: [], datasets: [{ label: 'Transactions', data: [], backgroundColor: '#334155', borderRadius: 4 }] },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: { callbacks: { label: ctx => Number(ctx.raw).toLocaleString() + ' txns' } }
+                },
+                scales: {
+                    x: { grid: { color: '#EDF2F7' }, ticks: { callback: val => val >= 1000 ? (val / 1000) + 'k' : val, font: { family: 'IBM Plex Mono', size: 10.5 } } },
+                    y: { grid: { display: false }, ticks: { font: { family: 'IBM Plex Sans', size: 11 } } }
+                }
+            }
+        });
+
+        let liveSamples = { customers: [], accounts: [], transactions: [], c360: [], loans: [], fraud: [], branches: [] };
         let activeTab = 'customers';
 
         function escapeHtml(val) {
@@ -642,75 +771,136 @@ def render_dashboard_html() -> str:
                 .replace(/>/g, '&gt;');
         }
 
+        function renderBadge(text) {
+            const s = String(text ?? '');
+            const lower = s.toLowerCase();
+            if (lower.includes('premium') || lower === 'active' || lower === 'resolved') return `<span class="pill pill-green">${escapeHtml(s)}</span>`;
+            if (lower.includes('standard') || lower === 'dormant' || lower === 'open') return `<span class="pill pill-amber">${escapeHtml(s)}</span>`;
+            if (lower.includes('subprime') || lower.includes('fraud') || lower === 'defaulted' || lower === 'blocked') return `<span class="pill pill-red">${escapeHtml(s)}</span>`;
+            return `<span class="pill pill-slate">${escapeHtml(s)}</span>`;
+        }
+
         function renderExplorerTable(name) {
             const table = document.getElementById('dataTable');
-            const rows = liveSamples[name] || [];
+            const filterText = (document.getElementById('explorerSearch').value || '').trim().toLowerCase();
+            const rawRows = liveSamples[name] || [];
             const schemas = {
                 customers: {
                     headers: ['Cust ID', 'Name', 'City', 'State', 'Occupation', 'Income', 'Credit Score'],
-                    map: r => [r.customer_id, r.name, r.city, r.state, r.occupation, formatCurrencyCompact(r.annual_income), r.credit_score]
+                    map: r => [r.customer_id, r.name, r.city, r.state, r.occupation, formatCurrencyCompact(r.annual_income), r.credit_score],
+                    badgeCols: []
                 },
                 accounts: {
                     headers: ['Account ID', 'Customer ID', 'Branch ID', 'Account Type', 'Balance', 'Open Date', 'Status'],
-                    map: r => [r.account_id, r.customer_id, r.branch_id, r.account_type, formatCurrencyCompact(r.balance), r.open_date, r.status]
+                    map: r => [r.account_id, r.customer_id, r.branch_id, r.account_type, formatCurrencyCompact(r.balance), r.open_date, r.status],
+                    badgeCols: [6]
                 },
                 transactions: {
                     headers: ['Txn ID', 'Account ID', 'Date', 'Type', 'Amount', 'Channel', 'Merchant Category'],
-                    map: r => [r.transaction_id, r.account_id, r.txn_date, r.txn_type, formatCurrencyCompact(r.amount), r.channel, r.merchant_category]
+                    map: r => [r.transaction_id, r.account_id, r.txn_date, r.txn_type, formatCurrencyCompact(r.amount), r.channel, r.merchant_category],
+                    badgeCols: [3]
                 },
                 c360: {
                     headers: ['Customer', 'Accounts', 'Total Balance', 'Loans', 'Cards', 'Lifetime Txns', 'Risk Tier'],
-                    map: r => [r.name, r.total_accounts, formatCurrencyCompact(r.total_deposit_balance), r.total_loans, r.total_cards, formatInt(r.lifetime_transactions), r.customer_segment]
+                    map: r => [r.name, r.total_accounts, formatCurrencyCompact(r.total_deposit_balance), r.total_loans, r.total_cards, formatInt(r.lifetime_transactions), r.customer_segment],
+                    badgeCols: [6]
+                },
+                loans: {
+                    headers: ['Loan ID', 'Customer ID', 'Loan Type', 'Amount', 'Rate (%)', 'Term (mo)', 'Status'],
+                    map: r => [r.loan_id, r.customer_id, r.loan_type, formatCurrencyCompact(r.loan_amount), r.interest_rate, r.term_months, r.status],
+                    badgeCols: [6]
+                },
+                fraud: {
+                    headers: ['Card Txn ID', 'Card ID', 'Date', 'Merchant Category', 'Amount', 'Flag'],
+                    map: r => [r.card_txn_id, r.card_id, r.txn_date, r.merchant_category, formatCurrencyCompact(r.amount), 'Fraud Flagged'],
+                    badgeCols: [5]
+                },
+                branches: {
+                    headers: ['Branch ID', 'Branch Name', 'City', 'State', 'Opened Date', 'IFSC Code'],
+                    map: r => [r.branch_id, r.branch_name, r.city, r.state, r.opened_date, r.ifsc_code],
+                    badgeCols: []
                 }
             };
             const spec = schemas[name];
+            const mapped = rawRows.map(r => spec.map(r));
+            const filtered = filterText
+                ? mapped.filter(cols => cols.some(c => String(c ?? '').toLowerCase().includes(filterText)))
+                : mapped;
             let html = '<thead><tr>' + spec.headers.map(h => `<th>${escapeHtml(h)}</th>`).join('') + '</tr></thead><tbody>';
-            if (!rows.length) {
+            if (!filtered.length) {
                 html += `<tr><td colspan="${spec.headers.length}">No live records available for ${escapeHtml(name)}.</td></tr>`;
             } else {
-                rows.forEach(r => {
-                    html += '<tr>' + spec.map(r).map(c => `<td>${escapeHtml(c)}</td>`).join('') + '</tr>';
+                filtered.forEach(cols => {
+                    html += '<tr>' + cols.map((c, idx) => `<td>${spec.badgeCols.includes(idx) ? renderBadge(c) : escapeHtml(c)}</td>`).join('') + '</tr>';
                 });
             }
             html += '</tbody>';
             table.innerHTML = html;
         }
 
-        function switchTable(name, btnEl) {
-            activeTab = name;
-            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
-            if (btnEl) btnEl.classList.add('active');
-            renderExplorerTable(name);
+        function renderRunsTable(runs) {
+            const tbody = document.querySelector('#runsTable tbody');
+            const badge = document.getElementById('runsCountBadge');
+            if (!runs || !runs.length) {
+                badge.textContent = 'No runs recorded';
+                tbody.innerHTML = '<tr><td colspan="4">No pipeline runs found in public.pipeline_runs.</td></tr>';
+                return;
+            }
+            badge.textContent = `Latest ${runs.length} runs`;
+            tbody.innerHTML = runs.map(r => `<tr><td>#${escapeHtml(r.run_id)}</td><td>${escapeHtml(r.timestamp)}</td><td>${formatInt(r.dataset_size)}</td><td><span class="pill pill-slate">${escapeHtml(r.git_sha || 'unknown')}</span></td></tr>`).join('');
         }
 
+        function setChartEmptyOverlays(isOffline) {
+            ['barEmpty', 'pieEmpty', 'channelEmpty'].forEach(id => {
+                document.getElementById(id).classList.toggle('visible', isOffline);
+            });
+        }
+
+        document.querySelectorAll('.tab-btn[data-tab]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                activeTab = btn.getAttribute('data-tab');
+                document.querySelectorAll('.tab-btn[data-tab]').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                renderExplorerTable(activeTab);
+            });
+        });
+
+        document.getElementById('explorerSearch').addEventListener('input', () => renderExplorerTable(activeTab));
+        document.getElementById('refreshBtn').addEventListener('click', () => loadDashboardFromDb());
+
         async function loadDashboardFromDb() {
-            const dot = document.getElementById('dbStatusDot');
+            const pill = document.getElementById('statusPill');
             const label = document.getElementById('dbStatusText');
             const footer = document.getElementById('dashboardFooter');
+            const offlineCallout = document.getElementById('offlineCallout');
+            const refreshBtn = document.getElementById('refreshBtn');
+            refreshBtn.disabled = true;
+            refreshBtn.textContent = '↻ Loading...';
 
             function setUnavailable() {
-                dot.style.background = '#ef4444';
+                pill.classList.add('offline');
                 label.textContent = 'Warehouse unavailable';
                 footer.textContent = 'Warehouse unavailable';
+                offlineCallout.classList.add('visible');
+                setChartEmptyOverlays(true);
                 document.querySelectorAll('.kpi-number').forEach(el => { el.textContent = '—'; });
-                liveSamples = { customers: [], accounts: [], transactions: [], c360: [] };
+                liveSamples = { customers: [], accounts: [], transactions: [], c360: [], loans: [], fraud: [], branches: [] };
                 renderExplorerTable(activeTab);
+                renderRunsTable([]);
             }
 
             try {
                 const resp = await fetch('/dashboard-metrics');
-                if (!resp.ok) {
-                    setUnavailable();
-                    return;
-                }
+                if (!resp.ok) { setUnavailable(); return; }
                 const data = await resp.json();
-                if (!data.available) {
-                    setUnavailable();
-                    return;
-                }
+                if (!data.available) { setUnavailable(); return; }
 
-                dot.style.background = '#22c55e';
-                label.textContent = 'PostgreSQL Warehouse Active';
+                pill.classList.remove('offline');
+                offlineCallout.classList.remove('visible');
+                setChartEmptyOverlays(false);
+
+                const schema = data.active_schema || 'warehouse';
+                label.textContent = `PostgreSQL Active (${schema})`;
 
                 const kpis = data.kpis || {};
                 document.getElementById('kpiDeposits').textContent = formatCurrencyCompact(kpis.total_deposits);
@@ -724,13 +914,13 @@ def render_dashboard_html() -> str:
                 const totalWarehouseRows = (data.table_counts || []).reduce((acc, t) => acc + Number(t.rows || 0), 0);
                 const runRows = run && run.dataset_size ? run.dataset_size : totalWarehouseRows;
                 document.getElementById('kpiPipelineRows').textContent = formatInt(runRows);
-                document.getElementById('datasetBadge').textContent = `Synthetic Workload • ${formatInt(runRows)} Warehouse Rows`;
+                document.getElementById('datasetBadge').textContent = `Schema: ${schema} • ${formatInt(runRows)} Curated Rows`;
 
                 if (run && run.timestamp) {
-                    document.getElementById('kpiPipelineSub').textContent = `Run ${run.git_sha || ''}`.trim();
-                    footer.textContent = `Data from pipeline run ${run.timestamp}, ${formatInt(run.dataset_size)} rows`;
+                    document.getElementById('kpiPipelineSub').textContent = `Commit ${run.git_sha || 'unknown'}`;
+                    footer.textContent = `Live PostgreSQL (${schema}) • Pipeline run ${run.timestamp} • ${formatInt(run.dataset_size)} rows`;
                 } else {
-                    footer.textContent = `PostgreSQL Warehouse Active (${formatInt(totalWarehouseRows)} curated rows)`;
+                    footer.textContent = `Live PostgreSQL (${schema}) • ${formatInt(totalWarehouseRows)} curated rows`;
                 }
 
                 const tables = data.table_counts || [];
@@ -743,10 +933,19 @@ def render_dashboard_html() -> str:
                 pieChart.data.datasets[0].data = segments.map(s => s.count);
                 pieChart.update();
 
-                liveSamples = data.samples || { customers: [], accounts: [], transactions: [], c360: [] };
+                const channels = data.channel_breakdown || [];
+                channelChart.data.labels = channels.map(c => c.channel);
+                channelChart.data.datasets[0].data = channels.map(c => c.count);
+                channelChart.update();
+
+                liveSamples = data.samples || liveSamples;
                 renderExplorerTable(activeTab);
+                renderRunsTable(data.pipeline_runs || []);
             } catch (err) {
                 setUnavailable();
+            } finally {
+                refreshBtn.disabled = false;
+                refreshBtn.textContent = '↻ Refresh';
             }
         }
 

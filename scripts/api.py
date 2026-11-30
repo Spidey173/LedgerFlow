@@ -741,19 +741,46 @@ def get_dashboard_metrics():
             ]
 
         pipeline_run = None
+        pipeline_runs_history = []
         try:
             cur.execute(
-                "SELECT run_timestamp, dataset_size, git_sha "
-                "FROM public.pipeline_runs ORDER BY run_id DESC LIMIT 1;"
+                "SELECT run_id, run_timestamp, dataset_size, git_sha "
+                "FROM public.pipeline_runs ORDER BY run_id DESC LIMIT 5;"
             )
-            run_row = cur.fetchone()
-            if run_row:
-                ts = run_row["run_timestamp"]
-                pipeline_run = {
+            run_rows = cur.fetchall()
+            for r in run_rows:
+                ts = r["run_timestamp"]
+                entry = {
+                    "run_id": int(r["run_id"]),
                     "timestamp": ts.isoformat() if hasattr(ts, "isoformat") else str(ts),
-                    "dataset_size": int(run_row["dataset_size"]),
-                    "git_sha": run_row["git_sha"],
+                    "dataset_size": int(r["dataset_size"]),
+                    "git_sha": r["git_sha"],
                 }
+                pipeline_runs_history.append(entry)
+            if pipeline_runs_history:
+                pipeline_run = pipeline_runs_history[0]
+        except Exception:
+            conn.rollback()
+
+        cur.execute("SELECT current_schema() AS schema_name;")
+        schema_row = cur.fetchone()
+        active_schema = schema_row["schema_name"] if isinstance(schema_row, dict) else schema_row[0]
+
+        channel_breakdown = []
+        try:
+            cur.execute(
+                "SELECT COALESCE(channel, 'Unknown') AS channel, COUNT(*) AS count, "
+                "COALESCE(ROUND(SUM(amount), 2), 0) AS volume "
+                "FROM transactions GROUP BY 1 ORDER BY count DESC;"
+            )
+            channel_breakdown = [
+                {
+                    "channel": r["channel"],
+                    "count": int(r["count"]),
+                    "volume": float(r["volume"]),
+                }
+                for r in cur.fetchall()
+            ]
         except Exception:
             conn.rollback()
 
@@ -774,28 +801,46 @@ def get_dashboard_metrics():
 
         cur.execute(
             "SELECT customer_id, name, city, state, occupation, annual_income, credit_score "
-            "FROM customers ORDER BY customer_id LIMIT 5;"
+            "FROM customers ORDER BY customer_id LIMIT 10;"
         )
         sample_customers = _serialize_rows(cur.fetchall())
 
         cur.execute(
             "SELECT account_id, customer_id, branch_id, account_type, balance, open_date, status "
-            "FROM accounts ORDER BY account_id LIMIT 5;"
+            "FROM accounts ORDER BY account_id LIMIT 10;"
         )
         sample_accounts = _serialize_rows(cur.fetchall())
 
         cur.execute(
             "SELECT transaction_id, account_id, txn_date, txn_type, amount, channel, merchant_category "
-            "FROM transactions ORDER BY txn_date DESC, transaction_id DESC LIMIT 5;"
+            "FROM transactions ORDER BY txn_date DESC, transaction_id DESC LIMIT 10;"
         )
         sample_transactions = _serialize_rows(cur.fetchall())
+
+        cur.execute(
+            "SELECT loan_id, customer_id, loan_type, loan_amount, interest_rate, term_months, status "
+            "FROM loans ORDER BY loan_amount DESC LIMIT 10;"
+        )
+        sample_loans = _serialize_rows(cur.fetchall())
+
+        cur.execute(
+            "SELECT card_txn_id, card_id, txn_date, merchant_category, amount, is_fraud "
+            "FROM card_transactions WHERE is_fraud = 1 ORDER BY txn_date DESC, amount DESC LIMIT 10;"
+        )
+        sample_fraud = _serialize_rows(cur.fetchall())
+
+        cur.execute(
+            "SELECT branch_id, branch_name, city, state, opened_date, ifsc_code "
+            "FROM branches ORDER BY branch_id LIMIT 10;"
+        )
+        sample_branches = _serialize_rows(cur.fetchall())
 
         sample_c360 = []
         try:
             cur.execute(
                 "SELECT name, total_accounts, total_deposit_balance, total_loans, total_cards, "
                 "lifetime_transactions, customer_segment "
-                "FROM customer_360 ORDER BY total_deposit_balance DESC LIMIT 5;"
+                "FROM customer_360 ORDER BY total_deposit_balance DESC LIMIT 10;"
             )
             sample_c360 = _serialize_rows(cur.fetchall())
         except Exception:
@@ -805,15 +850,21 @@ def get_dashboard_metrics():
         conn.close()
         return {
             "available": True,
+            "active_schema": active_schema,
             "kpis": kpis,
             "table_counts": table_counts,
             "customer_segments": segments,
+            "channel_breakdown": channel_breakdown,
             "pipeline_run": pipeline_run,
+            "pipeline_runs": pipeline_runs_history,
             "samples": {
                 "customers": sample_customers,
                 "accounts": sample_accounts,
                 "transactions": sample_transactions,
                 "c360": sample_c360,
+                "loans": sample_loans,
+                "fraud": sample_fraud,
+                "branches": sample_branches,
             },
         }
     except Exception as exc:
