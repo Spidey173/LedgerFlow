@@ -142,7 +142,7 @@ make lint      # ruff check .
 make format    # black . && ruff check --fix .
 ```
 
-- **Local test run (without live PostgreSQL):** `63 passed, 4 skipped` (the 4 tests in `tests/test_postgres_integration.py` skip automatically when no Postgres test DB is reachable).
+- **Local test run (without live PostgreSQL):** `67 passed, 4 skipped` (the 4 tests in `tests/test_postgres_integration.py` skip automatically when no Postgres test DB is reachable).
 - **CI (`.github/workflows/ci.yml`):** Runs `ruff check .` and unit tests across a **Python 3.11 and 3.12** matrix, plus a dedicated **PostgreSQL 16** service-container job that executes all 4 live Postgres integration tests with 0 skips.
 
 ---
@@ -153,17 +153,43 @@ Measured from running `python3 scripts/run_pipeline.py` against local `data/raw/
 
 | Dataset | Raw Ingested | Curated Clean | Quarantined (DLQ) | Pass Rate |
 | :--- | :---: | :---: | :---: | :---: |
-| `branches` | 150 | 150 | 0 | 100.0% |
-| `employees` | 1,800 | 1,800 | 0 | 100.0% |
-| `customers` | 60,000 | 55,050 | 4,950 | 91.75% |
-| `accounts` | 95,000 | 87,177 | 7,823 | 91.77% |
-| `transactions` | 2,000,000 | 1,835,551 | 164,449 | 91.78% |
-| `loans` | 22,000 | 20,137 | 1,863 | 91.53% |
-| `loan_payments` | 600,000 | 549,015 | 50,985 | 91.50% |
-| `cards` | 65,000 | 54,643 | 10,357 | 84.07% |
-| `card_transactions` | 3,000,000 | 2,521,980 | 478,020 | 84.07% |
-| `support_tickets` | 25,000 | 22,927 | 2,073 | 91.71% |
-| **TOTAL** | **5,868,950** | **5,148,430** | **720,520** | **87.72%** |
+| `branches` | 11,737 | 10,798 | 939 | 92.00% |
+| `employees` | 23,475 | 21,597 | 1,878 | 92.00% |
+| `customers` | 146,723 | 134,985 | 11,738 | 92.00% |
+| `accounts` | 205,413 | 188,980 | 16,433 | 92.00% |
+| `transactions` | 2,054,132 | 1,889,801 | 164,331 | 92.00% |
+| `loans` | 70,427 | 64,793 | 5,634 | 92.00% |
+| `loan_payments` | 586,895 | 539,943 | 46,952 | 92.00% |
+| `cards` | 105,641 | 97,190 | 8,451 | 92.00% |
+| `card_transactions` | 2,594,080 | 2,386,554 | 207,526 | 92.00% |
+| `support_tickets` | 70,427 | 64,793 | 5,634 | 92.00% |
+| **TOTAL** | **5,868,950** | **5,399,434** | **469,516** | **92.00%** |
+
+> Row counts verified from `wc -l data/raw/*.csv data/curated/*.csv data/bad_records/*.csv` (header subtracted).
+
+---
+
+## ⚡ PostgreSQL Load Benchmark
+
+**Command:**
+```bash
+DB_HOST=127.0.0.1 DB_PORT=5432 DB_NAME=ledgerflow \
+  DB_USER=postgres DB_PASSWORD=$DATABASE_URL \
+  python3 scripts/load_postgres.py
+```
+
+**Machine:** Darwin 27.2.0 (arm64), Apple M1, 8 GB RAM, Python 3.14.6  
+**Database:** PostgreSQL 16.16  
+**Dataset:** 5,399,434 curated rows across 10 tables  
+
+| Stage | Run 1 | Run 2 | Run 3 | **Median** |
+|:------|------:|------:|------:|-------:|
+| PostgreSQL COPY (`stg_*` load) | 4.41s | 4.46s | 5.11s | **4.46s** |
+| Swap (TRUNCATE + INSERT SELECT) | 77.82s | 74.53s | 82.12s | **77.82s** |
+| **Total** | 82.23s | 78.99s | 87.23s | **82.28s** |
+
+PostgreSQL COPY throughput (median): **1,211,109 rows/s**  
+No VACUUM ANALYZE needed (TRUNCATE leaves zero dead tuples).
 
 ---
 
@@ -176,10 +202,45 @@ Measured from running `python3 scripts/run_pipeline.py` against local `data/raw/
 
 ## ⚠️ Known Limitations
 
-- **Full Reload on Every Run:** `scripts/load_postgres.py` executes `DELETE` + `INSERT` from `stg_*` across all 10 tables per refresh, generating full-table WAL writes and requiring `VACUUM ANALYZE`.
+- **Full Reload on Every Run:** `scripts/load_postgres.py` truncates and re-inserts all 10 tables on every refresh. No incremental or delta-merge path exists yet.
 - **No Incremental Upserts / CDC:** Watermark-based delta merges (`INSERT ... ON CONFLICT`) and partition swapping are not implemented.
 - **No Schema Evolution:** `sql/schema/create_tables.sql` uses `DROP TABLE ... CASCADE` + `CREATE TABLE` with no migration tool (Alembic/Flyway).
 - **No Monitoring Stack:** Beyond structured pipeline logs (`logs/`) and `/health` + `/health/ready`, there are no Prometheus metrics or automated alerting hooks.
+- **TRUNCATE swap blocks readers briefly:** The default swap acquires ACCESS EXCLUSIVE on each table for the duration of the INSERT SELECT (up to ~80 s at 5.4 M rows). For 24/7 dashboards, switch to blue-green schema renaming.
+
+---
+
+## 🚀 Deploying to a Hosted PostgreSQL Database
+
+> [!NOTE]
+> These are documentation-only commands. Run them against **your own** hosted database.
+> Do not point `DATABASE_URL` at a production database without first reviewing the schema changes.
+
+**Step 1 — Apply the schema** (run once, or when `sql/schema/create_tables.sql` changes):
+```bash
+psql "$DATABASE_URL" -f sql/schema/create_tables.sql
+```
+
+**Step 2 — Run the ETL pipeline** to produce curated CSVs (requires `data/raw/*.csv`):
+```bash
+python3 scripts/run_pipeline.py
+```
+
+**Step 3 — Load curated data into the hosted warehouse:**
+```bash
+# Parse DATABASE_URL (postgresql://user:pass@host:port/dbname) into individual vars,
+# then run the loader:
+DB_HOST=<host> DB_PORT=<port> DB_NAME=<dbname> \
+  DB_USER=<user> DB_PASSWORD=$DATABASE_URL \
+  python3 scripts/load_postgres.py
+```
+
+Or set the env vars in your hosting provider's dashboard and run:
+```bash
+python3 scripts/load_postgres.py
+```
+
+The loader uses `TRUNCATE + INSERT SELECT` inside a single advisory-locked transaction with automatic rollback on error — the existing data is never touched if anything fails.
 
 ---
 

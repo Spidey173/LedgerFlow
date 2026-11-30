@@ -530,7 +530,7 @@ def render_dashboard_html() -> str:
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Transactions</div>
-                <div class="kpi-number">1,835,551</div>
+                <div class="kpi-number">1,889,801</div>
                 <div class="kpi-subtext">Topologically Validated</div>
             </div>
             <div class="kpi-card">
@@ -540,7 +540,7 @@ def render_dashboard_html() -> str:
             </div>
             <div class="kpi-card">
                 <div class="kpi-label">Audited DLQ</div>
-                <div class="kpi-number" style="color: var(--red-primary);">720,520</div>
+                <div class="kpi-number" style="color: var(--red-primary);">469,516</div>
                 <div class="kpi-subtext">Isolated with Rejection Reason</div>
             </div>
         </section>
@@ -635,7 +635,7 @@ def render_dashboard_html() -> str:
                 datasets: [
                     {
                         label: 'Curated Clean Records',
-                        data: [1835551, 2521980, 549015, 87177, 55050, 54643, 20137],
+                        data: [1889801, 2386554, 539943, 188980, 134985, 97190, 64793],
                         backgroundColor: '#A61C1C',
                         borderRadius: 4
                     },
@@ -712,7 +712,7 @@ def render_dashboard_html() -> str:
                     tooltip: {
                         callbacks: {
                             label: function(context) {
-                                const total = 55050;
+                                const total = 134985;
                                 const pct = ((context.raw / total) * 100).toFixed(1);
                                 return context.label + ': ' + Number(context.raw).toLocaleString() + ' (' + pct + '%)';
                             }
