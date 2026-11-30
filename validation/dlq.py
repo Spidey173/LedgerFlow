@@ -6,6 +6,22 @@ import pandas as pd
 RuleSpec = Tuple[pd.Series, str, Union[str, Callable[[object], str]]]
 
 
+def build_dlq_row(
+    row: pd.Series,
+    rejection_reason: str,
+    validation_stage: str,
+    pipeline_name: str,
+) -> dict:
+    """Build a single DLQ dict row from a raw data Series and audit metadata."""
+    now_str = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S")
+    d = row.to_dict()
+    d["rejection_reason"] = rejection_reason
+    d["validation_stage"] = validation_stage
+    d["pipeline_name"] = pipeline_name
+    d["processed_at"] = now_str
+    return d
+
+
 def split_and_annotate_dlq(
     df_raw: pd.DataFrame,
     rules: List[RuleSpec],

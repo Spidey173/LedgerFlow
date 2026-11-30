@@ -34,6 +34,7 @@ def run_loan_payments_pipeline(
             "interest_component": str,
         },
         chunksize=chunksize,
+        pk_col="payment_id",
     )
 
 

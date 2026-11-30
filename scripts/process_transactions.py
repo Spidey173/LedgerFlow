@@ -30,6 +30,7 @@ def run_transactions_pipeline(
         parent_refs=[(accounts_curated_path, "account_id", "Please run process_accounts.py first!")],
         dtype={"amount": str},
         chunksize=chunksize,
+        pk_col="transaction_id",
     )
 
 
