@@ -10,7 +10,6 @@ A FastAPI service exposes RBAC-protected REST endpoints, live `/health` and `/he
 
 <!-- Dashboard Screenshot Placeholder: replace path once screenshot is captured -->
 > ![LedgerFlow Dashboard Preview](docs/dashboard-placeholder.png)
-> *(Dashboard screenshot placeholder — drop your screenshot at `docs/dashboard-placeholder.png`)*
 
 ---
 
