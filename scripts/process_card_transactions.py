@@ -35,6 +35,7 @@ def run_card_transactions_pipeline(
         parent_refs=[(cards_curated_path, "card_id", "Please run process_cards.py first!")],
         dtype={"amount": str},
         chunksize=chunksize,
+        pk_col="card_txn_id",
     )
 
 

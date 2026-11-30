@@ -9,6 +9,53 @@ from utils.file_handler import read_csv_safe, save_curated_and_bad
 from utils.logger import log_pipeline_summary
 
 
+def _apply_cross_chunk_duplicate_check(
+    df: pd.DataFrame,
+    pk_col: str,
+    seen_ids: Set,
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Quarantine rows whose PK was already emitted as clean in a prior chunk.
+
+    Returns (remaining_df, cross_chunk_bad_df).  ``seen_ids`` is mutated
+    in-place: IDs in this chunk that are *not* duplicates are added to it.
+
+    Design note: within-chunk duplicates are caught by the validator via
+    ``df.duplicated(..., keep=False)``.  That already rejects *all* copies
+    of a repeated ID inside one chunk.  This helper only catches the case
+    where the *first* occurrence was clean (emitted in chunk N) and a later
+    occurrence arrives in chunk N+1 or later.
+    """
+    from validation.dlq import build_dlq_row
+
+    if pk_col not in df.columns:
+        return df, pd.DataFrame()
+
+    pk_series = df[pk_col].astype(str).str.strip()
+    is_cross_dup = pk_series.isin(seen_ids)
+
+    bad_rows = []
+    for idx in df.index[is_cross_dup]:
+        pk_val = pk_series.loc[idx]
+        bad_rows.append(
+            build_dlq_row(
+                row=df.loc[idx],
+                rejection_reason=f"Duplicate {pk_col} {pk_val!r} (seen in earlier chunk)",
+                validation_stage="Primary Key Constraint",
+                pipeline_name="cross_chunk_pk_check",
+            )
+        )
+
+    cross_bad = pd.DataFrame(bad_rows) if bad_rows else pd.DataFrame()
+
+    # Only add IDs from this chunk that survived (not already-dup) to seen set
+    surviving = df[~is_cross_dup]
+    new_ids = set(pk_series[~is_cross_dup].tolist())
+    seen_ids.update(new_ids)
+
+    return surviving, cross_bad
+
+
 def load_valid_id_set(curated_path: str, id_column: str, error_hint: str = "") -> Set[int]:
     """Load integer primary-key IDs from an upstream curated CSV for referential integrity."""
     if not os.path.exists(curated_path):
@@ -29,10 +76,15 @@ def run_entity_pipeline(
     parent_refs: Sequence[Tuple[str, str, str]] = (),
     dtype: Optional[Dict[str, type]] = None,
     chunksize: Optional[int] = None,
+    pk_col: Optional[str] = None,
 ) -> dict:
     """
     Execute validation -> transformation -> curated/DLQ CSV output for a banking dataset.
     Supports both single-shot in-memory loads (chunksize=None) and streaming chunked loads.
+
+    When ``pk_col`` is supplied and ``chunksize`` is set, the runner tracks every PK it
+    has already emitted as clean across chunks and quarantines later occurrences with
+    stage "Primary Key Constraint" before they can pass validation.
     """
     start_time = datetime.now()
     logger.info(f"Starting {pipeline_name}. Reading from {raw_path}...")
@@ -62,12 +114,36 @@ def run_entity_pipeline(
         total_bad = 0
         first_good = True
         first_bad = True
+        seen_pks: Set = set()  # cross-chunk PK deduplication state
 
         for chunk_idx, chunk in enumerate(
             pd.read_csv(raw_path, chunksize=chunksize, dtype=dtype), start=1
         ):
             total_raw += len(chunk)
+
+            # Pre-filter: remove rows whose PK was already emitted clean in a prior chunk
+            if pk_col:
+                chunk, cross_bad = _apply_cross_chunk_duplicate_check(chunk, pk_col, seen_pks)
+            else:
+                cross_bad = pd.DataFrame()
+
             good_chunk, bad_chunk = validate_fn(chunk, *valid_id_sets)
+
+            # Merge cross-chunk DLQ rows with within-chunk DLQ rows
+            if not cross_bad.empty:
+                # Align columns: pad missing columns so concat works cleanly
+                for col in bad_chunk.columns:
+                    if col not in cross_bad.columns:
+                        cross_bad[col] = None
+                for col in cross_bad.columns:
+                    if col not in bad_chunk.columns:
+                        bad_chunk[col] = None
+                bad_chunk = pd.concat([cross_bad, bad_chunk], ignore_index=True)
+
+            # Update seen_pks with the PKs of rows that passed validation in this chunk
+            if pk_col and not good_chunk.empty and pk_col in good_chunk.columns:
+                seen_pks.update(good_chunk[pk_col].astype(str).str.strip().tolist())
+
             clean_chunk = transform_fn(good_chunk)
 
             total_curated += len(clean_chunk)
