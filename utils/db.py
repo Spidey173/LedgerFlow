@@ -28,24 +28,38 @@ def create_pg_connection(
         kwargs["cursor_factory"] = cursor_factory
 
     schema = os.getenv("DB_SCHEMA") or getattr(app_config, "DB_SCHEMA", "warehouse")
-    kwargs["options"] = f"-c search_path={schema},public"
 
     db_url = os.getenv("DATABASE_URL") or app_config.DATABASE_URL
     if db_url:
         if connect_timeout is not None:
             kwargs["connect_timeout"] = connect_timeout
-        return psycopg2.connect(db_url, **kwargs)
+        conn = psycopg2.connect(db_url, **kwargs)
+    else:
+        if connect_timeout is not None:
+            kwargs["connect_timeout"] = connect_timeout
+        conn = psycopg2.connect(
+            host=app_config.DB_HOST,
+            port=app_config.DB_PORT,
+            dbname=app_config.DB_NAME,
+            user=app_config.DB_USER,
+            password=app_config.DB_PASSWORD,
+            **kwargs,
+        )
 
-    if connect_timeout is not None:
-        kwargs["connect_timeout"] = connect_timeout
-    return psycopg2.connect(
-        host=app_config.DB_HOST,
-        port=app_config.DB_PORT,
-        dbname=app_config.DB_NAME,
-        user=app_config.DB_USER,
-        password=app_config.DB_PASSWORD,
-        **kwargs,
-    )
+    # Set search_path post-connect so pooled hosts (Neon/Supabase PgBouncer) never reject startup options
+    try:
+        prev_autocommit = conn.autocommit
+        conn.autocommit = True
+        with conn.cursor() as cur:
+            cur.execute(f"SET search_path TO {schema}, public;")
+        conn.autocommit = prev_autocommit
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
+    return conn
 
 
 def try_pg_connection(

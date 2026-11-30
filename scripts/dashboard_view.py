@@ -478,26 +478,6 @@ def render_dashboard_html() -> str:
             </div>
         </section>
 
-        <div class="synthetic-notice-banner" style="background: #FFFDFD; border: 1px solid #FECACA; border-radius: 8px; padding: 12px 18px; margin-bottom: 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
-            <div style="display: flex; align-items: center; gap: 12px;">
-                <span style="font-size: 18px;">🛡️</span>
-                <div>
-                    <strong style="color: #A61C1C; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;">Synthetic Demo Environment</strong>
-                    <p style="margin: 2px 0 0 0; color: #334155; font-size: 12.5px; line-height: 1.4;">
-                        All customer names, accounts, balances, loans, and transactions are deterministically synthesized for ETL fault-injection and load benchmarking. No real banking data is stored.
-                    </p>
-                </div>
-            </div>
-            <span id="datasetBadge" style="font-size: 11.5px; font-family: 'IBM Plex Mono', monospace; color: #334155; background: #F8FAFC; padding: 4px 10px; border-radius: 6px; border: 1px solid #E2E8F0; white-space: nowrap;">
-                Schema: — • Live DB
-            </span>
-        </div>
-
-        <div class="offline-callout" id="offlineCallout">
-            <strong>PostgreSQL warehouse is not connected to this deployment.</strong>
-            All metrics on this dashboard are queried live from PostgreSQL (never hardcoded). Configure your database connection and run <code>python3 scripts/load_postgres.py --analytics</code>, or run <code>make demo</code> locally to view live data.
-        </div>
-
         <section class="kpi-grid">
             <div class="kpi-card">
                 <div class="kpi-label">Total Deposits</div>
@@ -872,7 +852,6 @@ def render_dashboard_html() -> str:
             const pill = document.getElementById('statusPill');
             const label = document.getElementById('dbStatusText');
             const footer = document.getElementById('dashboardFooter');
-            const offlineCallout = document.getElementById('offlineCallout');
             const refreshBtn = document.getElementById('refreshBtn');
             refreshBtn.disabled = true;
             refreshBtn.textContent = '↻ Loading...';
@@ -881,7 +860,6 @@ def render_dashboard_html() -> str:
                 pill.classList.add('offline');
                 label.textContent = 'Warehouse unavailable';
                 footer.textContent = 'Warehouse unavailable';
-                offlineCallout.classList.add('visible');
                 setChartEmptyOverlays(true);
                 document.querySelectorAll('.kpi-number').forEach(el => { el.textContent = '—'; });
                 liveSamples = { customers: [], accounts: [], transactions: [], c360: [], loans: [], fraud: [], branches: [] };
@@ -896,7 +874,6 @@ def render_dashboard_html() -> str:
                 if (!data.available) { setUnavailable(); return; }
 
                 pill.classList.remove('offline');
-                offlineCallout.classList.remove('visible');
                 setChartEmptyOverlays(false);
 
                 const schema = data.active_schema || 'warehouse';
@@ -914,7 +891,6 @@ def render_dashboard_html() -> str:
                 const totalWarehouseRows = (data.table_counts || []).reduce((acc, t) => acc + Number(t.rows || 0), 0);
                 const runRows = run && run.dataset_size ? run.dataset_size : totalWarehouseRows;
                 document.getElementById('kpiPipelineRows').textContent = formatInt(runRows);
-                document.getElementById('datasetBadge').textContent = `Schema: ${schema} • ${formatInt(runRows)} Curated Rows`;
 
                 if (run && run.timestamp) {
                     document.getElementById('kpiPipelineSub').textContent = `Commit ${run.git_sha || 'unknown'}`;
