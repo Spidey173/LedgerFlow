@@ -1,4 +1,4 @@
-"""3-run ETL + PostgreSQL COPY benchmark with per-stage timing and markdown output."""
+"""3-run ETL + PostgreSQL shadow-schema COPY benchmark with per-stage timing and markdown output."""
 
 import argparse
 import os
@@ -7,17 +7,20 @@ import statistics
 import subprocess
 import sys
 import time
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
+
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scripts.load_postgres import (
-    atomic_swap_tables,
+    build_constraints_and_indexes,
     copy_csv_to_table,
-    create_staging_tables,
-    drop_staging_tables,
+    create_shadow_schema_tables,
+    drop_schema_cascade,
     get_connection,
+    record_pipeline_run,
+    swap_schemas_atomically,
 )
 from transformation.account_transform import transform_accounts
 from transformation.branch_transform import transform_branches
@@ -37,6 +40,7 @@ from utils.config import (
     BRANCHES_CURATED,
     BRANCHES_RAW,
     CARD_TRANSACTIONS_BAD,
+    CARD_TRANSACTIONS_CHUNKSIZE,
     CARD_TRANSACTIONS_CURATED,
     CARD_TRANSACTIONS_RAW,
     CARDS_BAD,
@@ -45,10 +49,12 @@ from utils.config import (
     CUSTOMERS_BAD,
     CUSTOMERS_CURATED,
     CUSTOMERS_RAW,
+    DB_SCHEMA,
     EMPLOYEES_BAD,
     EMPLOYEES_CURATED,
     EMPLOYEES_RAW,
     LOAN_PAYMENTS_BAD,
+    LOAN_PAYMENTS_CHUNKSIZE,
     LOAN_PAYMENTS_CURATED,
     LOAN_PAYMENTS_RAW,
     LOANS_BAD,
@@ -58,9 +64,11 @@ from utils.config import (
     SUPPORT_TICKETS_CURATED,
     SUPPORT_TICKETS_RAW,
     TRANSACTIONS_BAD,
+    TRANSACTIONS_CHUNKSIZE,
     TRANSACTIONS_CURATED,
     TRANSACTIONS_RAW,
 )
+from utils.pipeline_runner import _apply_cross_chunk_duplicate_check, _normalize_pk_series
 from validation.account_validation import validate_accounts
 from validation.branch_validation import validate_branches
 from validation.card_transaction_validation import validate_card_transactions
@@ -72,11 +80,21 @@ from validation.loan_validation import validate_loans
 from validation.support_ticket_validation import validate_support_tickets
 from validation.transaction_validation import validate_transactions
 
-
 ENTITY_SPECS: List[
-    Tuple[str, str, str, str, Callable, Callable, Sequence[Tuple[str, str]], Optional[Dict[str, type]], Optional[int]]
+    Tuple[
+        str,
+        str,
+        str,
+        str,
+        Callable,
+        Callable,
+        Sequence[Tuple[str, str]],
+        Optional[Dict[str, type]],
+        Optional[int],
+        Optional[str],
+    ]
 ] = [
-    ("branches", BRANCHES_RAW, BRANCHES_CURATED, BRANCHES_BAD, validate_branches, transform_branches, (), None, None),
+    ("branches", BRANCHES_RAW, BRANCHES_CURATED, BRANCHES_BAD, validate_branches, transform_branches, (), None, None, None),
     (
         "employees",
         EMPLOYEES_RAW,
@@ -87,8 +105,20 @@ ENTITY_SPECS: List[
         ((BRANCHES_CURATED, "branch_id"),),
         {"salary": str},
         None,
+        None,
     ),
-    ("customers", CUSTOMERS_RAW, CUSTOMERS_CURATED, CUSTOMERS_BAD, validate_customers, transform_customers, (), {"annual_income": str}, None),
+    (
+        "customers",
+        CUSTOMERS_RAW,
+        CUSTOMERS_CURATED,
+        CUSTOMERS_BAD,
+        validate_customers,
+        transform_customers,
+        (),
+        {"annual_income": str},
+        None,
+        None,
+    ),
     (
         "accounts",
         ACCOUNTS_RAW,
@@ -98,6 +128,7 @@ ENTITY_SPECS: List[
         transform_accounts,
         ((CUSTOMERS_CURATED, "customer_id"),),
         {"balance": str},
+        None,
         None,
     ),
     (
@@ -109,7 +140,8 @@ ENTITY_SPECS: List[
         transform_transactions,
         ((ACCOUNTS_CURATED, "account_id"),),
         {"amount": str},
-        250000,
+        TRANSACTIONS_CHUNKSIZE,
+        "transaction_id",
     ),
     (
         "loans",
@@ -121,6 +153,7 @@ ENTITY_SPECS: List[
         ((CUSTOMERS_CURATED, "customer_id"),),
         {"loan_amount": str, "interest_rate": str},
         None,
+        None,
     ),
     (
         "loan_payments",
@@ -131,7 +164,8 @@ ENTITY_SPECS: List[
         transform_loan_payments,
         ((LOANS_CURATED, "loan_id"),),
         {"amount_paid": str, "principal_component": str, "interest_component": str},
-        200000,
+        LOAN_PAYMENTS_CHUNKSIZE,
+        "payment_id",
     ),
     (
         "cards",
@@ -143,6 +177,7 @@ ENTITY_SPECS: List[
         ((CUSTOMERS_CURATED, "customer_id"), (ACCOUNTS_CURATED, "account_id")),
         {"credit_limit": str},
         None,
+        None,
     ),
     (
         "card_transactions",
@@ -153,7 +188,8 @@ ENTITY_SPECS: List[
         transform_card_transactions,
         ((CARDS_CURATED, "card_id"),),
         {"amount": str},
-        300000,
+        CARD_TRANSACTIONS_CHUNKSIZE,
+        "card_txn_id",
     ),
     (
         "support_tickets",
@@ -163,6 +199,7 @@ ENTITY_SPECS: List[
         validate_support_tickets,
         transform_support_tickets,
         ((CUSTOMERS_CURATED, "customer_id"),),
+        None,
         None,
         None,
     ),
@@ -219,7 +256,7 @@ def _run_etl_timed() -> Dict[str, float]:
     curated_rows = 0
     bad_rows = 0
 
-    for _table, raw_path, cur_path, bad_path, val_fn, tr_fn, refs, dtype, chunksize in ENTITY_SPECS:
+    for _table, raw_path, cur_path, bad_path, val_fn, tr_fn, refs, dtype, chunksize, pk_col in ENTITY_SPECS:
         t0 = time.perf_counter()
         id_sets = []
         for ref_path, col in refs:
@@ -251,6 +288,7 @@ def _run_etl_timed() -> Dict[str, float]:
         else:
             first_good = True
             first_bad = True
+            seen_pks: Set[str] = set()
             reader = pd.read_csv(raw_path, chunksize=chunksize, dtype=dtype)
             while True:
                 t0 = time.perf_counter()
@@ -263,7 +301,21 @@ def _run_etl_timed() -> Dict[str, float]:
                 raw_rows += len(chunk)
 
                 t0 = time.perf_counter()
+                if pk_col:
+                    chunk, cross_bad = _apply_cross_chunk_duplicate_check(chunk, pk_col, seen_pks)
+                else:
+                    cross_bad = pd.DataFrame()
                 good_chunk, bad_chunk = val_fn(chunk, *id_sets)
+                if not cross_bad.empty:
+                    for col in bad_chunk.columns:
+                        if col not in cross_bad.columns:
+                            cross_bad[col] = None
+                    for col in cross_bad.columns:
+                        if col not in bad_chunk.columns:
+                            bad_chunk[col] = None
+                    bad_chunk = pd.concat([cross_bad, bad_chunk], ignore_index=True)
+                if pk_col and not good_chunk.empty and pk_col in good_chunk.columns:
+                    seen_pks.update(_normalize_pk_series(good_chunk[pk_col]).tolist())
                 clean_chunk = tr_fn(good_chunk)
                 validate_s += time.perf_counter() - t0
 
@@ -289,47 +341,58 @@ def _run_etl_timed() -> Dict[str, float]:
     }
 
 
-def _run_copy_timed() -> Dict[str, float]:
+def _run_copy_timed(curated_rows: int) -> Dict[str, float]:
     tables = [spec[0] for spec in ENTITY_SPECS]
     load_plan = [(spec[0], spec[2]) for spec in ENTITY_SPECS]
+    live_schema = os.getenv("DB_SCHEMA") or DB_SCHEMA
+    build_schema = f"{live_schema}_build"
+    old_schema = f"{live_schema}_old"
 
     conn = get_connection()
     conn.autocommit = False
     cur = conn.cursor()
-    copy_s = 0.0
-    swap_s = 0.0
     try:
-        create_staging_tables(cur, tables)
+        drop_schema_cascade(cur, old_schema)
+        create_shadow_schema_tables(cur, build_schema, tables)
+
         t0 = time.perf_counter()
         for table, path in load_plan:
-            copy_csv_to_table(cur, f"stg_{table}", path)
+            copy_csv_to_table(cur, f"{build_schema}.{table}", path)
         copy_s = time.perf_counter() - t0
 
         t0 = time.perf_counter()
-        atomic_swap_tables(cur, tables, use_truncate=False)
-        drop_staging_tables(cur, tables)
+        build_constraints_and_indexes(cur, build_schema, tables)
+        conn.commit()
+        constraints_s = time.perf_counter() - t0
+
+        t0 = time.perf_counter()
+        swap_schemas_atomically(cur, live_schema, build_schema, old_schema)
+        record_pipeline_run(cur, curated_rows)
         conn.commit()
         swap_s = time.perf_counter() - t0
+
+        t0 = time.perf_counter()
+        drop_schema_cascade(cur, old_schema)
+        conn.commit()
+        cleanup_s = time.perf_counter() - t0
     except Exception:
         conn.rollback()
+        try:
+            drop_schema_cascade(cur, build_schema)
+            conn.commit()
+        except Exception:
+            conn.rollback()
         raise
     finally:
         cur.close()
         conn.close()
 
-    vac_s = 0.0
-    t0 = time.perf_counter()
-    vac_conn = get_connection()
-    vac_conn.autocommit = True
-    try:
-        with vac_conn.cursor() as vac_cur:
-            for table in tables:
-                vac_cur.execute(f"VACUUM ANALYZE {table};")
-    finally:
-        vac_conn.close()
-    vac_s = time.perf_counter() - t0
-
-    return {"copy_s": copy_s, "swap_s": swap_s, "vacuum_s": vac_s}
+    return {
+        "copy_s": copy_s,
+        "constraints_s": constraints_s,
+        "swap_s": swap_s,
+        "cleanup_s": cleanup_s,
+    }
 
 
 def run_benchmark(runs: int = 3) -> str:
@@ -339,19 +402,35 @@ def run_benchmark(runs: int = 3) -> str:
     results = []
     for _ in range(runs):
         etl = _run_etl_timed()
-        db = _run_copy_timed()
-        total_s = etl["read_s"] + etl["validate_s"] + etl["write_s"] + db["copy_s"] + db["swap_s"] + db["vacuum_s"]
-        results.append({
-            **etl,
-            **db,
-            "total_s": total_s,
-            "copy_rows_per_sec": etl["curated_rows"] / db["copy_s"],
-            "e2e_rows_per_sec": etl["raw_rows"] / total_s,
-        })
+        db = _run_copy_timed(int(etl["curated_rows"]))
+        db_total_s = db["copy_s"] + db["constraints_s"] + db["swap_s"] + db["cleanup_s"]
+        total_s = etl["read_s"] + etl["validate_s"] + etl["write_s"] + db_total_s
+        results.append(
+            {
+                **etl,
+                **db,
+                "db_total_s": db_total_s,
+                "total_s": total_s,
+                "copy_rows_per_sec": etl["curated_rows"] / db["copy_s"],
+                "e2e_rows_per_sec": etl["raw_rows"] / total_s,
+            }
+        )
 
     med = {
         k: statistics.median([r[k] for r in results])
-        for k in ["read_s", "validate_s", "write_s", "copy_s", "swap_s", "vacuum_s", "total_s", "copy_rows_per_sec", "e2e_rows_per_sec"]
+        for k in [
+            "read_s",
+            "validate_s",
+            "write_s",
+            "copy_s",
+            "constraints_s",
+            "swap_s",
+            "cleanup_s",
+            "db_total_s",
+            "total_s",
+            "copy_rows_per_sec",
+            "e2e_rows_per_sec",
+        ]
     }
     sample = results[0]
 
@@ -359,29 +438,30 @@ def run_benchmark(runs: int = 3) -> str:
         f"**Command:** `python3 scripts/benchmark.py --runs {runs}`",
         "",
         f"- **Machine:** {machine['os']}, {machine['cpu']}, {machine['ram']} RAM, Python {machine['python']}",
-        f"- **Database:** {pg_version} (Docker container, staged `COPY` + single-tx `DELETE`/`INSERT` swap + `VACUUM ANALYZE`)",
+        f"- **Database:** {pg_version} (shadow-schema bulk `COPY` -> post-load PK/indexes/FK `NOT VALID`+`VALIDATE`+`ANALYZE` -> `ALTER SCHEMA RENAME` swap)",
         f"- **Dataset:** {int(sample['raw_rows']):,} raw rows -> {int(sample['curated_rows']):,} curated rows + {int(sample['bad_rows']):,} DLQ rows",
         "",
-        "| Run | Read (s) | Validate + Transform (s) | Write CSV (s) | COPY into `stg_*` (s) | Swap (s) | VACUUM (s) | Total (s) | COPY Rate (rows/s) | End-to-End (rows/s) |",
-        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Run | Read (s) | Validate + Transform (s) | Write CSV (s) | COPY into build schema (s) | PK + Indexes + FK Validate + ANALYZE (s) | Schema Swap (s) | Old Schema Drop (s) | DB Load Subtotal (s) | End-to-End Total (s) | COPY Rate (rows/s) | End-to-End (rows/s) |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for idx, r in enumerate(results, start=1):
         lines.append(
             f"| Run {idx} | {r['read_s']:.2f} | {r['validate_s']:.2f} | {r['write_s']:.2f} | "
-            f"{r['copy_s']:.2f} | {r['swap_s']:.2f} | {r['vacuum_s']:.2f} | {r['total_s']:.2f} | "
+            f"{r['copy_s']:.2f} | {r['constraints_s']:.2f} | {r['swap_s']:.4f} | {r['cleanup_s']:.2f} | "
+            f"{r['db_total_s']:.2f} | {r['total_s']:.2f} | "
             f"{int(round(r['copy_rows_per_sec'])):,} | {int(round(r['e2e_rows_per_sec'])):,} |"
         )
     lines.append(
         f"| **Median** | **{med['read_s']:.2f}** | **{med['validate_s']:.2f}** | **{med['write_s']:.2f}** | "
-        f"**{med['copy_s']:.2f}** | **{med['swap_s']:.2f}** | **{med['vacuum_s']:.2f}** | **{med['total_s']:.2f}** | "
+        f"**{med['copy_s']:.2f}** | **{med['constraints_s']:.2f}** | **{med['swap_s']:.4f}** | **{med['cleanup_s']:.2f}** | "
+        f"**{med['db_total_s']:.2f}** | **{med['total_s']:.2f}** | "
         f"**{int(round(med['copy_rows_per_sec'])):,}** | **{int(round(med['e2e_rows_per_sec'])):,}** |"
     )
     return "\n".join(lines)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Benchmark LedgerFlow ETL and PostgreSQL COPY load.")
+    parser = argparse.ArgumentParser(description="Benchmark LedgerFlow ETL and shadow-schema PostgreSQL COPY load.")
     parser.add_argument("--runs", type=int, default=3, help="Number of benchmark iterations (default: 3).")
     args = parser.parse_args()
     print(run_benchmark(runs=args.runs))
-

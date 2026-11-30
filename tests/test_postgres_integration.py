@@ -1,9 +1,10 @@
-import os
 import getpass
-import time
+import os
 import threading
-import pytest
+import time
+
 import psycopg2
+import pytest
 
 import scripts.load_postgres as loader
 
@@ -13,12 +14,14 @@ CURRENT_USER = os.getenv("DB_USER", getpass.getuser())
 DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_PORT = int(os.getenv("DB_PORT", 5432))
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
+TEST_SCHEMA = os.getenv("DB_SCHEMA", "warehouse")
+
 
 def get_test_db_conn():
     """
-    Connects to the explicitly provisioned test database (TEST_DB_NAME).
-    Returns None if unreachable, allowing live integration tests to skip cleanly
-    in environments where PostgreSQL is not provisioned.
+    Connects to the explicitly provisioned test database (TEST_DB_NAME) with
+    search_path set to the active warehouse schema followed by public.
+    Returns None if unreachable, allowing live integration tests to skip cleanly.
     """
     try:
         return psycopg2.connect(
@@ -27,10 +30,12 @@ def get_test_db_conn():
             dbname=TEST_DB_NAME,
             user=CURRENT_USER,
             password=DB_PASSWORD,
-            connect_timeout=2
+            connect_timeout=2,
+            options=f"-c search_path={TEST_SCHEMA},public",
         )
     except Exception:
         return None
+
 
 # Mark tests to skip if PostgreSQL test database is unreachable
 conn_check = get_test_db_conn()
@@ -40,9 +45,79 @@ if conn_check:
 
 pytestmark = pytest.mark.skipif(
     not POSTGRES_AVAILABLE,
-    reason=f"PostgreSQL test database '{TEST_DB_NAME}' is not accessible on {DB_HOST}:{DB_PORT}. "
-           f"CI provisions this via postgres service container; locally, run 'make test-db' or 'docker-compose up -d postgres'."
+    reason=(
+        f"PostgreSQL test database '{TEST_DB_NAME}' is not accessible on {DB_HOST}:{DB_PORT}. "
+        "CI provisions this via postgres service container; locally, run 'make test-db' or 'docker-compose up -d postgres'."
+    ),
 )
+
+
+def _create_sample_curated_datasets(tmp_path, branch_id: int = 10, branch_name: str = "Test Branch"):
+    datasets = {
+        "branches": (
+            "branch_id,branch_name,city,state,opened_date,ifsc_code\n"
+            f"{branch_id},{branch_name},Bangalore,KA,2022-01-01,BNK{branch_id:05d}\n"
+        ),
+        "employees": (
+            "employee_id,name,branch_id,role,hire_date,salary\n"
+            f"100,Alex River,{branch_id},Teller,2022-02-01,50000.00\n"
+        ),
+        "customers": (
+            "customer_id,name,gender,date_of_birth,city,state,phone,email,occupation,annual_income,join_date,credit_score\n"
+            "1000,Sam Smith,Male,1990-01-01,Bangalore,KA,9876543210,sam@example.com,Engineer,90000.00,2022-01-10,750\n"
+        ),
+        "accounts": (
+            "account_id,customer_id,branch_id,account_type,balance,open_date,status\n"
+            f"10000,1000,{branch_id},Savings,25000.00,2022-01-15,Active\n"
+        ),
+        "transactions": (
+            "transaction_id,account_id,txn_date,txn_type,amount,channel,merchant_category\n"
+            "50000,10000,2026-01-01,Deposit,500.00,Mobile App,Salary\n"
+        ),
+        "loans": (
+            "loan_id,customer_id,branch_id,loan_type,loan_amount,interest_rate,term_months,start_date,status\n"
+            f"2000,1000,{branch_id},Personal Loan,10000.00,8.5,24,2024-01-01,Active\n"
+        ),
+        "loan_payments": (
+            "payment_id,loan_id,payment_date,amount_paid,principal_component,interest_component,late_payment_flag\n"
+            "8000,2000,2024-02-01,500.00,420.00,80.00,0\n"
+        ),
+        "cards": (
+            "card_id,customer_id,account_id,card_type,issue_date,expiry_date,credit_limit,status\n"
+            "3000,1000,10000,Credit - Platinum,2023-01-01,2028-01-01,15000.00,Active\n"
+        ),
+        "card_transactions": (
+            "card_txn_id,card_id,txn_date,merchant_category,amount,is_fraud\n"
+            "7000,3000,2026-01-02,Groceries,45.00,0\n"
+        ),
+        "support_tickets": (
+            "ticket_id,customer_id,issue_type,date_opened,date_resolved,status,satisfaction_score\n"
+            "9000,1000,Billing,2026-01-05,2026-01-06,Resolved,5\n"
+        ),
+    }
+
+    test_paths = {}
+    for name, content in datasets.items():
+        file_path = tmp_path / f"{name}.csv"
+        file_path.write_text(content, encoding="utf-8")
+        test_paths[name] = str(file_path)
+    return test_paths
+
+
+def _patch_loader_paths(monkeypatch, test_paths):
+    monkeypatch.setattr(loader, "BRANCHES_CURATED", test_paths["branches"])
+    monkeypatch.setattr(loader, "EMPLOYEES_CURATED", test_paths["employees"])
+    monkeypatch.setattr(loader, "CUSTOMERS_CURATED", test_paths["customers"])
+    monkeypatch.setattr(loader, "ACCOUNTS_CURATED", test_paths["accounts"])
+    monkeypatch.setattr(loader, "TRANSACTIONS_CURATED", test_paths["transactions"])
+    monkeypatch.setattr(loader, "LOANS_CURATED", test_paths["loans"])
+    monkeypatch.setattr(loader, "LOAN_PAYMENTS_CURATED", test_paths["loan_payments"])
+    monkeypatch.setattr(loader, "CARDS_CURATED", test_paths["cards"])
+    monkeypatch.setattr(loader, "CARD_TRANSACTIONS_CURATED", test_paths["card_transactions"])
+    monkeypatch.setattr(loader, "SUPPORT_TICKETS_CURATED", test_paths["support_tickets"])
+    monkeypatch.setattr(loader, "get_connection", get_test_db_conn)
+    monkeypatch.setattr(loader, "validate_db_credentials", lambda raise_on_missing=True: True)
+
 
 def test_real_postgres_advisory_lock_mutual_exclusion():
     """
@@ -59,23 +134,18 @@ def test_real_postgres_advisory_lock_mutual_exclusion():
     lock_id = 482910471
 
     try:
-        # Session 1 acquires the lock
         cur1.execute("SELECT pg_try_advisory_lock(%s);", (lock_id,))
         assert cur1.fetchone()[0] is True
 
-        # Session 2 tries to acquire the same lock and must fail immediately
         cur2.execute("SELECT pg_try_advisory_lock(%s);", (lock_id,))
         assert cur2.fetchone()[0] is False
 
-        # Session 1 unlocks
         cur1.execute("SELECT pg_advisory_unlock(%s);", (lock_id,))
         assert cur1.fetchone()[0] is True
 
-        # Now Session 2 can acquire the lock
         cur2.execute("SELECT pg_try_advisory_lock(%s);", (lock_id,))
         assert cur2.fetchone()[0] is True
 
-        # Session 2 unlocks
         cur2.execute("SELECT pg_advisory_unlock(%s);", (lock_id,))
         assert cur2.fetchone()[0] is True
     finally:
@@ -84,134 +154,105 @@ def test_real_postgres_advisory_lock_mutual_exclusion():
         conn1.close()
         conn2.close()
 
-def test_real_postgres_non_blocking_concurrent_readers():
+
+def test_real_postgres_non_blocking_concurrent_readers(tmp_path, monkeypatch):
     """
-    Verifies that during a staged refresh using non-blocking DELETE (default),
-    concurrent readers executing SELECT are NOT blocked by table locks and
-    continue to read the pre-refresh snapshot under PostgreSQL MVCC.
+    Proves that during a full shadow-schema load (COPY + PK/index/FK build + ALTER SCHEMA RENAME):
+    1. A concurrent reader polling the active schema continues to receive the OLD data
+       throughout the load build phase.
+    2. No reader query is ever blocked for more than 1.0 second.
+    3. Immediately after the swap commits, readers see the NEW data.
     """
-    conn = get_test_db_conn()
-    cur = conn.cursor()
+    # Seed baseline ("old") data via shadow-schema load
+    old_dir = tmp_path / "old"
+    old_dir.mkdir()
+    old_paths = _create_sample_curated_datasets(old_dir, branch_id=101, branch_name="Old Baseline Branch")
+    _patch_loader_paths(monkeypatch, old_paths)
+    loader.load_all_curated_data(live_schema=TEST_SCHEMA)
 
-    # Seed baseline branch record: clean all tables in reverse topological order
-    for table in reversed([
-        "branches", "employees", "customers", "accounts", "transactions",
-        "loans", "loan_payments", "cards", "card_transactions", "support_tickets"
-    ]):
-        cur.execute(f"DELETE FROM {table};")
-    cur.execute(
-        "INSERT INTO branches (branch_id, branch_name, city, state, opened_date, ifsc_code) "
-        "VALUES (101, 'Baseline Branch', 'Pune', 'MH', '2022-01-01', 'BNK00101');"
-    )
-    conn.commit()
+    # Prepare refreshed ("new") data
+    new_dir = tmp_path / "new"
+    new_dir.mkdir()
+    new_paths = _create_sample_curated_datasets(new_dir, branch_id=202, branch_name="New Swapped Branch")
+    _patch_loader_paths(monkeypatch, new_paths)
 
-    reader_metrics = []
+    # Inject a deterministic pause during build_constraints_and_indexes so the reader
+    # is guaranteed to execute multiple queries while the load is mid-flight.
+    real_build = loader.build_constraints_and_indexes
+    build_started = threading.Event()
 
-    def reader_query():
-        time.sleep(0.1)  # Ensure writer is mid-transaction
-        r_conn = get_test_db_conn()
-        r_cur = r_conn.cursor()
-        t_start = time.time()
-        r_cur.execute("SELECT branch_name FROM branches WHERE branch_id = 101;")
-        row = r_cur.fetchone()
-        duration = time.time() - t_start
-        reader_metrics.append((row[0] if row else None, duration))
-        r_cur.close()
-        r_conn.close()
+    def slow_build(cursor, schema_name, tables):
+        build_started.set()
+        time.sleep(0.5)
+        real_build(cursor, schema_name, tables)
 
-    reader_thread = threading.Thread(target=reader_query)
+    monkeypatch.setattr(loader, "build_constraints_and_indexes", slow_build)
+
+    stop_reader = threading.Event()
+    observed = []  # list of (branch_name, query_latency_s)
+    reader_errors = []
+
+    def reader_loop():
+        # Wait until loader is actively building the shadow schema
+        build_started.wait(timeout=5.0)
+        while not stop_reader.is_set():
+            r_conn = None
+            try:
+                t0 = time.perf_counter()
+                r_conn = get_test_db_conn()
+                with r_conn.cursor() as r_cur:
+                    r_cur.execute("SELECT branch_name FROM branches;")
+                    row = r_cur.fetchone()
+                latency = time.perf_counter() - t0
+                observed.append((row[0] if row else None, latency))
+            except Exception as exc:
+                reader_errors.append(exc)
+            finally:
+                if r_conn is not None:
+                    r_conn.close()
+            time.sleep(0.05)
+
+    reader_thread = threading.Thread(target=reader_loop)
     reader_thread.start()
 
-    # Writer performs staged swap with non-blocking DELETE
-    writer_conn = get_test_db_conn()
-    writer_conn.autocommit = False
-    w_cur = writer_conn.cursor()
+    try:
+        loader.load_all_curated_data(live_schema=TEST_SCHEMA)
+        # Allow a couple of post-swap reads
+        time.sleep(0.15)
+    finally:
+        stop_reader.set()
+        reader_thread.join(timeout=5.0)
 
-    loader.create_staging_tables(w_cur, ["branches"])
-    w_cur.execute(
-        "INSERT INTO stg_branches (branch_id, branch_name, city, state, opened_date, ifsc_code) "
-        "VALUES (102, 'Refreshed Branch', 'Delhi', 'DL', '2023-01-01', 'BNK00102');"
-    )
-    # Execute non-blocking swap
-    loader.atomic_swap_tables(w_cur, ["branches"], use_truncate=False)
+    assert not reader_errors, f"Concurrent reader hit errors during load: {reader_errors}"
+    assert len(observed) >= 3, f"Expected multiple concurrent reads during load, got {len(observed)}"
 
-    # Sleep while uncommitted to allow concurrent reader query
-    time.sleep(0.4)
-    writer_conn.commit()
+    names_seen = [name for name, _ in observed]
+    max_latency = max(lat for _, lat in observed)
 
-    loader.drop_staging_tables(w_cur, ["branches"])
-    writer_conn.commit()
-    w_cur.close()
-    writer_conn.close()
+    assert "Old Baseline Branch" in names_seen, f"Reader never saw old data during load: {names_seen}"
+    assert max_latency < 1.0, f"Concurrent reader was blocked for {max_latency:.3f}s (> 1.0s limit)"
 
-    reader_thread.join()
+    # Verify post-swap active schema serves the new data
+    conn = get_test_db_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT branch_id, branch_name FROM branches;")
+            rows = cur.fetchall()
+            assert rows == [(202, "New Swapped Branch")]
+    finally:
+        conn.close()
 
-    # Reader must have seen original row immediately without waiting for writer's commit
-    assert len(reader_metrics) == 1
-    branch_name, duration = reader_metrics[0]
-    assert branch_name == "Baseline Branch"
-    assert duration < 0.3, f"Reader was blocked! Duration: {duration:.4f}s"
-
-    # Post-commit check: newly swapped row is now live
-    cur.execute("SELECT branch_id, branch_name FROM branches;")
-    rows = cur.fetchall()
-    assert len(rows) == 1
-    assert rows[0][0] == 102
-    assert rows[0][1] == "Refreshed Branch"
-
-    cur.close()
-    conn.close()
-
-def _create_sample_curated_datasets(tmp_path):
-    datasets = {
-        "branches": "branch_id,branch_name,city,state,opened_date,ifsc_code\n10,Test Branch,Bangalore,KA,2022-01-01,BNK00010\n",
-        "employees": "employee_id,name,branch_id,role,hire_date,salary\n100,Alex River,10,Teller,2022-02-01,50000.00\n",
-        "customers": "customer_id,name,gender,date_of_birth,city,state,phone,email,occupation,annual_income,join_date,credit_score\n1000,Sam Smith,Male,1990-01-01,Bangalore,KA,9876543210,sam@example.com,Engineer,90000.00,2022-01-10,750\n",
-        "accounts": "account_id,customer_id,branch_id,account_type,balance,open_date,status\n10000,1000,10,Savings,25000.00,2022-01-15,Active\n",
-        "transactions": "transaction_id,account_id,txn_date,txn_type,amount,channel,merchant_category\n50000,10000,2026-01-01,Deposit,500.00,Mobile App,Salary\n",
-        "loans": "loan_id,customer_id,branch_id,loan_type,loan_amount,interest_rate,term_months,start_date,status\n2000,1000,10,Personal Loan,10000.00,8.5,24,2024-01-01,Active\n",
-        "loan_payments": "payment_id,loan_id,payment_date,amount_paid,principal_component,interest_component,late_payment_flag\n8000,2000,2024-02-01,500.00,420.00,80.00,0\n",
-        "cards": "card_id,customer_id,account_id,card_type,issue_date,expiry_date,credit_limit,status\n3000,1000,10000,Credit - Platinum,2023-01-01,2028-01-01,15000.00,Active\n",
-        "card_transactions": "card_txn_id,card_id,txn_date,merchant_category,amount,is_fraud\n7000,3000,2026-01-02,Groceries,45.00,0\n",
-        "support_tickets": "ticket_id,customer_id,issue_type,date_opened,date_resolved,status,satisfaction_score\n9000,1000,Billing,2026-01-05,2026-01-06,Resolved,5\n"
-    }
-
-    test_paths = {}
-    for name, content in datasets.items():
-        file_path = tmp_path / f"{name}.csv"
-        file_path.write_text(content, encoding="utf-8")
-        test_paths[name] = str(file_path)
-    return test_paths
 
 def test_real_postgres_full_loader_end_to_end(tmp_path, monkeypatch):
     """
-    Executes load_all_curated_data() completely end-to-end against a real PostgreSQL instance:
-    1. Generates mini curated CSV files matching all 10 schemas.
-    2. Overrides connection to point to test PostgreSQL.
-    3. Executes the full loader with non-blocking staged refresh.
-    4. Asserts that data lands in all tables and advisory locks are properly acquired and released.
+    Executes load_all_curated_data() end-to-end via shadow-schema bulk COPY +
+    post-load PK/indexes/FKs + ALTER SCHEMA RENAME swap against live PostgreSQL.
     """
     test_paths = _create_sample_curated_datasets(tmp_path)
+    _patch_loader_paths(monkeypatch, test_paths)
 
-    # Monkeypatch config constants to use temporary curated files
-    monkeypatch.setattr(loader, "BRANCHES_CURATED", test_paths["branches"])
-    monkeypatch.setattr(loader, "EMPLOYEES_CURATED", test_paths["employees"])
-    monkeypatch.setattr(loader, "CUSTOMERS_CURATED", test_paths["customers"])
-    monkeypatch.setattr(loader, "ACCOUNTS_CURATED", test_paths["accounts"])
-    monkeypatch.setattr(loader, "TRANSACTIONS_CURATED", test_paths["transactions"])
-    monkeypatch.setattr(loader, "LOANS_CURATED", test_paths["loans"])
-    monkeypatch.setattr(loader, "LOAN_PAYMENTS_CURATED", test_paths["loan_payments"])
-    monkeypatch.setattr(loader, "CARDS_CURATED", test_paths["cards"])
-    monkeypatch.setattr(loader, "CARD_TRANSACTIONS_CURATED", test_paths["card_transactions"])
-    monkeypatch.setattr(loader, "SUPPORT_TICKETS_CURATED", test_paths["support_tickets"])
+    loader.load_all_curated_data(live_schema=TEST_SCHEMA)
 
-    monkeypatch.setattr(loader, "get_connection", get_test_db_conn)
-    monkeypatch.setattr(loader, "validate_db_credentials", lambda raise_on_missing=True: True)
-
-    # Run the full loader end to end
-    loader.load_all_curated_data(staged=True, use_truncate=False)
-
-    # Verify rows in PostgreSQL across multiple tables
     conn = get_test_db_conn()
     cur = conn.cursor()
     cur.execute("SELECT COUNT(*) FROM branches WHERE branch_id = 10;")
@@ -225,64 +266,56 @@ def test_real_postgres_full_loader_end_to_end(tmp_path, monkeypatch):
     cur.execute("SELECT dataset_size, git_sha FROM pipeline_runs ORDER BY run_id DESC LIMIT 1;")
     run_row = cur.fetchone()
     assert run_row is not None
-    assert run_row[0] == 10  # 10 mini curated rows loaded
+    assert run_row[0] == 10
     assert bool(run_row[1])
+
+    # Confirm all 11 FKs are validated (convalidated = true) on the swapped schema
+    cur.execute(
+        """
+        SELECT COUNT(*) FROM pg_constraint c
+        JOIN pg_namespace n ON n.oid = c.connamespace
+        WHERE n.nspname = %s AND c.contype = 'f' AND c.convalidated = TRUE;
+        """,
+        (TEST_SCHEMA,),
+    )
+    assert cur.fetchone()[0] == 11
 
     cur.close()
     conn.close()
 
+
 def test_real_postgres_full_loader_failure_rollback(tmp_path, monkeypatch):
     """
-    Exercises load_all_curated_data() end-to-end under real failure conditions:
-    1. Pre-seeds known baseline rows in live tables.
-    2. Injects an invalid CSV (bad foreign key or corrupted data) in one dataset.
-    3. Executes the full loader.
-    4. Asserts that the full loader raises an exception, triggers transaction rollback,
-       and preserves the prior baseline data 100% intact.
+    Verifies that a FK validation failure during shadow-schema build aborts the load,
+    cleans up the build schema, and preserves the active warehouse schema 100% intact.
     """
-    test_paths = _create_sample_curated_datasets(tmp_path)
+    base_dir = tmp_path / "base"
+    base_dir.mkdir()
+    base_paths = _create_sample_curated_datasets(base_dir, branch_id=999, branch_name="Permanent Branch")
+    _patch_loader_paths(monkeypatch, base_paths)
+    loader.load_all_curated_data(live_schema=TEST_SCHEMA)
 
-    # Seed baseline state: clean all tables in reverse topological order
-    conn = get_test_db_conn()
-    cur = conn.cursor()
-    for table in reversed([
-        "branches", "employees", "customers", "accounts", "transactions",
-        "loans", "loan_payments", "cards", "card_transactions", "support_tickets"
-    ]):
-        cur.execute(f"DELETE FROM {table};")
-    cur.execute("INSERT INTO branches VALUES (999, 'Permanent Branch', 'City', 'ST', '2020-01-01', 'BNK00999');")
-    conn.commit()
-
-    # Corrupt accounts CSV with a non-existent customer_id to violate foreign key constraint
-    corrupt_accounts = "account_id,customer_id,branch_id,account_type,balance,open_date,status\n99999,99999999,10,Savings,1000.00,2022-01-01,Active\n"
-    acc_path = tmp_path / "accounts.csv"
+    # Now attempt a second load with an orphan customer_id in accounts.csv
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    bad_paths = _create_sample_curated_datasets(bad_dir, branch_id=10, branch_name="Should Not Swap")
+    corrupt_accounts = (
+        "account_id,customer_id,branch_id,account_type,balance,open_date,status\n"
+        "99999,99999999,10,Savings,1000.00,2022-01-01,Active\n"
+    )
+    acc_path = bad_dir / "accounts.csv"
     acc_path.write_text(corrupt_accounts, encoding="utf-8")
-    test_paths["accounts"] = str(acc_path)
-
-    monkeypatch.setattr(loader, "BRANCHES_CURATED", test_paths["branches"])
-    monkeypatch.setattr(loader, "EMPLOYEES_CURATED", test_paths["employees"])
-    monkeypatch.setattr(loader, "CUSTOMERS_CURATED", test_paths["customers"])
-    monkeypatch.setattr(loader, "ACCOUNTS_CURATED", test_paths["accounts"])
-    monkeypatch.setattr(loader, "TRANSACTIONS_CURATED", test_paths["transactions"])
-    monkeypatch.setattr(loader, "LOANS_CURATED", test_paths["loans"])
-    monkeypatch.setattr(loader, "LOAN_PAYMENTS_CURATED", test_paths["loan_payments"])
-    monkeypatch.setattr(loader, "CARDS_CURATED", test_paths["cards"])
-    monkeypatch.setattr(loader, "CARD_TRANSACTIONS_CURATED", test_paths["card_transactions"])
-    monkeypatch.setattr(loader, "SUPPORT_TICKETS_CURATED", test_paths["support_tickets"])
-
-    monkeypatch.setattr(loader, "get_connection", get_test_db_conn)
-    monkeypatch.setattr(loader, "validate_db_credentials", lambda raise_on_missing=True: True)
+    bad_paths["accounts"] = str(acc_path)
+    _patch_loader_paths(monkeypatch, bad_paths)
 
     with pytest.raises(Exception):
-        loader.load_all_curated_data(staged=True, use_truncate=False)
+        loader.load_all_curated_data(live_schema=TEST_SCHEMA)
 
-    # Verify that rollback preserved the original state!
+    conn = get_test_db_conn()
+    cur = conn.cursor()
     cur.execute("SELECT branch_id, branch_name FROM branches;")
     rows = cur.fetchall()
     cur.close()
     conn.close()
 
-    assert len(rows) == 1
-    assert rows[0][0] == 999
-    assert rows[0][1] == "Permanent Branch"
-
+    assert rows == [(999, "Permanent Branch")]

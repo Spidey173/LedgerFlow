@@ -27,6 +27,9 @@ def create_pg_connection(
     if cursor_factory is not None:
         kwargs["cursor_factory"] = cursor_factory
 
+    schema = os.getenv("DB_SCHEMA") or getattr(app_config, "DB_SCHEMA", "warehouse")
+    kwargs["options"] = f"-c search_path={schema},public"
+
     db_url = os.getenv("DATABASE_URL") or app_config.DATABASE_URL
     if db_url:
         if connect_timeout is not None:
