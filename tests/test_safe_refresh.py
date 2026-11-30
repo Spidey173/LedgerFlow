@@ -21,27 +21,27 @@ def test_atomic_swap_executes_in_order():
     mock_cursor = MagicMock()
     tables = ["branches", "customers", "accounts"]
     
-    # 1. Test Default Non-Blocking MVCC Swap (DELETE)
-    atomic_swap_tables(mock_cursor, tables, use_truncate=False)
+    # 1. Test Default TRUNCATE swap (use_truncate=True is now the default)
+    atomic_swap_tables(mock_cursor, tables, use_truncate=True)
 
-    calls = [call[0][0] for call in mock_cursor.execute.call_args_list]
-    # Reverse non-blocking deletion
-    assert "DELETE FROM accounts;" in calls[0]
-    assert "DELETE FROM customers;" in calls[1]
-    assert "DELETE FROM branches;" in calls[2]
+    truncate_calls = [call[0][0] for call in mock_cursor.execute.call_args_list]
+    # Reverse TRUNCATE (RESTART IDENTITY CASCADE) for FK safety
+    assert "TRUNCATE TABLE accounts RESTART IDENTITY CASCADE;" in truncate_calls[0]
+    assert "TRUNCATE TABLE customers RESTART IDENTITY CASCADE;" in truncate_calls[1]
+    assert "TRUNCATE TABLE branches RESTART IDENTITY CASCADE;" in truncate_calls[2]
 
     # Forward staged insert
-    assert "INSERT INTO branches SELECT * FROM stg_branches;" in calls[3]
-    assert "INSERT INTO customers SELECT * FROM stg_customers;" in calls[4]
-    assert "INSERT INTO accounts SELECT * FROM stg_accounts;" in calls[5]
+    assert "INSERT INTO branches SELECT * FROM stg_branches;" in truncate_calls[3]
+    assert "INSERT INTO customers SELECT * FROM stg_customers;" in truncate_calls[4]
+    assert "INSERT INTO accounts SELECT * FROM stg_accounts;" in truncate_calls[5]
 
-    # 2. Test Optional Truncate Mode
+    # 2. Test Non-Blocking MVCC fallback (use_truncate=False)
     mock_cursor.reset_mock()
-    atomic_swap_tables(mock_cursor, tables, use_truncate=True)
-    truncate_calls = [call[0][0] for call in mock_cursor.execute.call_args_list]
-    assert "TRUNCATE TABLE accounts CASCADE;" in truncate_calls[0]
-    assert "TRUNCATE TABLE customers CASCADE;" in truncate_calls[1]
-    assert "TRUNCATE TABLE branches CASCADE;" in truncate_calls[2]
+    atomic_swap_tables(mock_cursor, tables, use_truncate=False)
+    delete_calls = [call[0][0] for call in mock_cursor.execute.call_args_list]
+    assert "DELETE FROM accounts;" in delete_calls[0]
+    assert "DELETE FROM customers;" in delete_calls[1]
+    assert "DELETE FROM branches;" in delete_calls[2]
 
 def test_concurrent_run_prevention_via_advisory_lock(monkeypatch):
     """Verify that if an advisory lock cannot be acquired, the loader aborts immediately."""

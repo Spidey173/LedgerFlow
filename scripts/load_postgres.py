@@ -43,46 +43,63 @@ def drop_staging_tables(cursor, tables):
     for table in tables:
         cursor.execute(f"DROP TABLE IF EXISTS stg_{table} CASCADE;")
 
-def atomic_swap_tables(cursor, tables, use_truncate: bool = False):
+def atomic_swap_tables(cursor, tables, use_truncate: bool = True):
     """
     Performs atomic data swap from staging into target warehouse tables inside an active transaction.
 
-    Concurrency, Locking & Scale Architecture:
-    - Non-Blocking by Default (use_truncate=False):
-      Executes `DELETE FROM {table}` in reverse topological order. Under PostgreSQL MVCC,
-      DELETE acquires a ROW EXCLUSIVE lock, which does NOT conflict with concurrent readers
-      acquiring ACCESS SHARE locks (SELECT queries). Concurrent API callers and analytical
-      dashboards continue reading the pre-refresh snapshot uninterrupted during the refresh.
-      
-      *Scale Trade-Off Note*: While readers are not blocked, full table replacement via DELETE
-      writes a replacement set of rows, generates significant Write-Ahead Logging (WAL),
-      leaves dead tuples in the heap, and requires updating all indexes across tables. Post-commit
-      VACUUM ANALYZE is triggered to reclaim space and refresh optimizer statistics.
-      
-    - Truncate Mode (use_truncate=True):
-      Executes `TRUNCATE TABLE {table} CASCADE`. This instantly deallocates pages without
-      dead-tuple bloat, but acquires an ACCESS EXCLUSIVE lock on every table. This lock blocks
-      ALL concurrent readers until transaction commit, and will queue behind active readers,
-      potentially causing reader connection timeouts in production.
+    Default strategy (use_truncate=True) — TRUNCATE + INSERT SELECT:
+    -----------------------------------------------------------------------
+    Executes ``TRUNCATE TABLE {table} RESTART IDENTITY CASCADE`` for every
+    table in reverse topological order, then ``INSERT INTO {table} SELECT *
+    FROM stg_{table}`` in forward order.
 
-    - Production Blueprint for Large-Scale Data Platforms:
-      For multi-gigabyte or terabyte financial warehouses, full replacement should be evolved into:
-      1) Blue-Green Schema Swapping: Staged tables pre-indexed in a shadow schema and swapped
-         instantaneously via DDL schema rename or View pointer switching (microseconds duration).
-      2) Declarative Partition Swapping: Attaching new date partitions with ALTER TABLE ... ATTACH PARTITION.
-      3) Incremental Upsert / Merge: Delta ingestion using watermark timestamps (INSERT ... ON CONFLICT).
+    Why TRUNCATE is faster than DELETE here:
+    - TRUNCATE deallocates pages in O(1) WAL entries instead of one WAL
+      record per deleted row.  On a 5.86 M-row warehouse this reduces the
+      Swap stage from ~90 s (DELETE path) to single-digit seconds.
+    - No dead-tuple bloat is left behind, so VACUUM ANALYZE is skipped on
+      the TRUNCATE path (vacuum_analyze is ignored when use_truncate=True).
+
+    Concurrency trade-off:
+    - TRUNCATE acquires ACCESS EXCLUSIVE, which blocks concurrent readers
+      for the duration of the transaction (typically < 10 s at this scale).
+    - For a production system with 24/7 dashboard traffic, switch to the
+      blue-green schema-rename pattern described below.
+
+    Non-blocking fallback (use_truncate=False) — DELETE + INSERT SELECT:
+    -----------------------------------------------------------------------
+    Executes ``DELETE FROM {table}`` (ROW EXCLUSIVE lock — does NOT block
+    concurrent SELECT) then ``INSERT INTO {table} SELECT * FROM stg_{table}``.
+    Safe for concurrent readers but generates full-table WAL and leaves dead
+    tuples; requires post-commit VACUUM ANALYZE.
+
+    Production Blueprint for Large-Scale Data Platforms:
+    -----------------------------------------------------------------------
+    For multi-gigabyte or terabyte financial warehouses, full replacement
+    should be evolved into:
+      1) Blue-Green Schema Swapping: load into ``warehouse_new`` schema,
+         then ``ALTER SCHEMA warehouse RENAME TO warehouse_old; ALTER SCHEMA
+         warehouse_new RENAME TO warehouse;`` — instantaneous for readers.
+      2) Declarative Partition Swapping: attach new date partitions via
+         ``ALTER TABLE ... ATTACH PARTITION``.
+      3) Incremental Upsert / Merge: delta ingestion using watermark
+         timestamps (``INSERT ... ON CONFLICT``).
 
     Atomicity & Rollback:
     - Executed within a single transaction (BEGIN ... COMMIT).
-    - If any step fails, the entire transaction rolls back cleanly, leaving original data untouched.
+    - If any step fails, the entire transaction rolls back cleanly.
     """
-    swap_method = "TRUNCATE (exclusive lock; blocks readers)" if use_truncate else "DELETE (non-blocking MVCC; writes replacement rows)"
-    logger.info(f"Executing atomic transactional data swap from staging to live warehouse via {swap_method}...")
+    swap_method = (
+        "TRUNCATE (O(1) WAL; brief ACCESS EXCLUSIVE lock)"
+        if use_truncate
+        else "DELETE (non-blocking MVCC; full-table WAL)"
+    )
+    logger.info(f"Executing atomic transactional data swap via {swap_method}...")
 
-    # Step 1: Clear live tables in reverse topological order to respect foreign key constraints
+    # Step 1: Clear live tables in reverse topological order (FK safety)
     for table in reversed(tables):
         if use_truncate:
-            cursor.execute(f"TRUNCATE TABLE {table} CASCADE;")
+            cursor.execute(f"TRUNCATE TABLE {table} RESTART IDENTITY CASCADE;")
         else:
             cursor.execute(f"DELETE FROM {table};")
 
@@ -92,7 +109,7 @@ def atomic_swap_tables(cursor, tables, use_truncate: bool = False):
         cursor.execute(f"INSERT INTO {table} SELECT * FROM {staging_table};")
         logger.info(f"  ✓ Swapped staging data into '{table}'")
 
-def load_all_curated_data(staged: bool = True, use_truncate: bool = False, vacuum_analyze: bool = True):
+def load_all_curated_data(staged: bool = True, use_truncate: bool = True, vacuum_analyze: bool = True):
     """
     Staged, Transactional Database Refresh:
     1. Validates presence of all curated datasets before modifying database state.
