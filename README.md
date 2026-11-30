@@ -173,7 +173,7 @@ In CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)), `ruff check .` and
 ## ⚠️ Known Limitations
 
 - **Full Reload on Every Run:** `scripts/load_postgres.py` executes `DELETE` + `INSERT` from `stg_*` across all 10 tables per refresh, generating full-table WAL writes and requiring `VACUUM ANALYZE`.
-- **Chunk-Local PK Deduplication:** `transactions`, `loan_payments`, and `card_transactions` stream in chunks (`250k`/`200k`/`300k`); duplicate primary keys spanning two different chunks are not deduplicated in Python (caught by PostgreSQL `PRIMARY KEY` on load).
+- **Within-Chunk vs. Cross-Chunk Duplicate PK Semantics:** Within a single chunk (and for non-chunked tables), duplicate primary keys are quarantined using `keep=False` (all copies are rejected to DLQ). Across chunks in streaming tables (`transactions`, `loan_payments`, `card_transactions` at `250k`/`200k`/`300k` rows), `run_entity_pipeline` uses keep-first semantics because chunk *N* is already written to curated CSV before chunk *N+1* is read: the first clean occurrence remains in curated and subsequent occurrences in later chunks are quarantined under `Primary Key Constraint`.
 - **No Incremental Upserts / CDC:** Watermark-based delta merges (`INSERT ... ON CONFLICT`) and partition swapping are not implemented.
 - **No Schema Evolution:** `sql/schema/create_tables.sql` uses `DROP TABLE ... CASCADE` + `CREATE TABLE` with no migration tool (Alembic/Flyway).
 - **No Monitoring Stack:** Beyond structured logs (`logs/`), `pipeline_runs`, `/health`, and `/health/ready`, there are no Prometheus metrics or automated alerting hooks.

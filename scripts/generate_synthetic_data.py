@@ -8,11 +8,12 @@ import random
 import sys
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from utils.config import (
+    PIPELINE_CHUNKSIZES,
     RAW_DIR,
     VALID_ACCOUNT_STATUSES,
     VALID_ACCOUNT_TYPES,
@@ -89,12 +90,12 @@ def _compute_table_counts(scale: int) -> Dict[str, int]:
 def _allocate_fault_counts(total_rows: int, fault_specs: List[Tuple[str, str, str]]) -> Dict[str, int]:
     """
     Determine injected fault counts per rule type for a table.
-    Every fault type gets at least 1 row (2 rows for duplicate_id so keep=False catches both).
+    Every fault type gets at least 1 row (2 rows for duplicate_id and cross_chunk_duplicate_id).
     """
-    # Reserve 1 row per non-duplicate fault, 2 for duplicate_id
+    # Reserve 1 row per non-duplicate fault, 2 for duplicate_id / cross_chunk_duplicate_id
     counts: Dict[str, int] = {}
     for fault_type, _, _ in fault_specs:
-        counts[fault_type] = 2 if fault_type == "duplicate_id" else 1
+        counts[fault_type] = 2 if fault_type in ("duplicate_id", "cross_chunk_duplicate_id") else 1
 
     min_faults = sum(counts.values())
     target_faults = max(min_faults, int(round(total_rows * 0.08)))
@@ -103,8 +104,10 @@ def _allocate_fault_counts(total_rows: int, fault_specs: List[Tuple[str, str, st
     target_faults = min(target_faults, max_faults)
 
     extra = target_faults - min_faults
-    # Keep missing_id at 1 row so empty PKs never trigger is_duplicate_id; keep duplicate_id at 2 rows.
-    expandable_types = [ft for ft, _, _ in fault_specs if ft not in ("duplicate_id", "missing_id")]
+    # Keep missing_id at 1 row and duplicate_id / cross_chunk_duplicate_id at 2 rows.
+    expandable_types = [
+        ft for ft, _, _ in fault_specs if ft not in ("duplicate_id", "cross_chunk_duplicate_id", "missing_id")
+    ]
     idx = 0
     while extra > 0 and expandable_types:
         ft = expandable_types[idx % len(expandable_types)]
@@ -122,9 +125,18 @@ def _write_csv(path: str, headers: List[str], rows: List[List[object]]) -> None:
         writer.writerows(rows)
 
 
-def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_DIR, manifest_path: str = None) -> dict:
+def generate_dataset(
+    scale: int = 50000,
+    seed: int = 42,
+    output_dir: str = RAW_DIR,
+    manifest_path: str = None,
+    chunk_sizes: Optional[Dict[str, int]] = None,
+) -> dict:
     """Generate all 10 banking raw CSVs with valid clean FKs and explicit fault injection."""
     rng = random.Random(seed)
+    effective_chunk_sizes = dict(PIPELINE_CHUNKSIZES)
+    if chunk_sizes:
+        effective_chunk_sizes.update(chunk_sizes)
     table_totals = _compute_table_counts(scale)
     manifest_tables = {}
     flat_faults = []
@@ -336,6 +348,8 @@ def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_D
         ("invalid_channel", "Domain Boundary Check", "Invalid Channel"),
         ("invalid_date", "Format Validation", "Invalid Date format"),
     ]
+    if table_totals["transactions"] > effective_chunk_sizes["transactions"]:
+        txn_specs.append(("cross_chunk_duplicate_id", "Primary Key Constraint", "seen in earlier chunk"))
     txn_faults = _allocate_fault_counts(table_totals["transactions"], txn_specs)
     txn_clean = table_totals["transactions"] - sum(txn_faults.values())
     txn_rows = []
@@ -349,7 +363,7 @@ def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_D
         txn_rows.append([tid, aid, tdt, ttype, amt, chan, merch])
 
     for ft, _, _ in txn_specs:
-        for _ in range(txn_faults[ft]):
+        for dup_idx in range(txn_faults[ft]):
             fid = next_fid
             next_fid += 1
             row = [fid, 1, "2024-06-01", "Deposit", "100.00", "UPI", "Groceries"]
@@ -357,6 +371,9 @@ def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_D
                 row[0] = ""
             elif ft == "duplicate_id":
                 row[0] = 9_000_005
+            elif ft == "cross_chunk_duplicate_id":
+                # Repeat clean PKs 1, 2 from chunk 1 at the tail (chunk >= 2)
+                row[0] = dup_idx + 1
             elif ft == "orphan_account":
                 row[1] = 99_999_999
             elif ft == "non_positive_amount":
@@ -436,6 +453,8 @@ def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_D
         ("invalid_late_flag", "Domain Boundary Check", "Invalid Late Payment Flag"),
         ("invalid_date", "Format Validation", "Invalid Payment Date"),
     ]
+    if table_totals["loan_payments"] > effective_chunk_sizes["loan_payments"]:
+        lp_specs.append(("cross_chunk_duplicate_id", "Primary Key Constraint", "seen in earlier chunk"))
     lp_faults = _allocate_fault_counts(table_totals["loan_payments"], lp_specs)
     lp_clean = table_totals["loan_payments"] - sum(lp_faults.values())
     lp_rows = []
@@ -449,7 +468,7 @@ def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_D
         lp_rows.append([pid, lid, pdt, str(total), str(principal), str(interest), late])
 
     for ft, _, _ in lp_specs:
-        for _ in range(lp_faults[ft]):
+        for dup_idx in range(lp_faults[ft]):
             fid = next_fid
             next_fid += 1
             row = [fid, 1, "2024-03-01", "500.00", "350.00", "150.00", 0]
@@ -457,6 +476,8 @@ def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_D
                 row[0] = ""
             elif ft == "duplicate_id":
                 row[0] = 9_000_007
+            elif ft == "cross_chunk_duplicate_id":
+                row[0] = dup_idx + 1
             elif ft == "orphan_loan":
                 row[1] = 99_999_999
             elif ft == "non_positive_amount":
@@ -543,6 +564,8 @@ def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_D
         ("invalid_date", "Format Validation", "Invalid Txn Date"),
         ("invalid_fraud_flag", "Domain Boundary Check", "Invalid Fraud Flag"),
     ]
+    if table_totals["card_transactions"] > effective_chunk_sizes["card_transactions"]:
+        ct_specs.append(("cross_chunk_duplicate_id", "Primary Key Constraint", "seen in earlier chunk"))
     ct_faults = _allocate_fault_counts(table_totals["card_transactions"], ct_specs)
     ct_clean = table_totals["card_transactions"] - sum(ct_faults.values())
     ct_rows = []
@@ -555,7 +578,7 @@ def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_D
         ct_rows.append([ctid, cdid, tdt, merch, amt, fraud])
 
     for ft, _, _ in ct_specs:
-        for _ in range(ct_faults[ft]):
+        for dup_idx in range(ct_faults[ft]):
             fid = next_fid
             next_fid += 1
             row = [fid, 1, "2024-06-01", "Groceries", "55.00", 0]
@@ -563,6 +586,8 @@ def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_D
                 row[0] = ""
             elif ft == "duplicate_id":
                 row[0] = 9_000_009
+            elif ft == "cross_chunk_duplicate_id":
+                row[0] = dup_idx + 1
             elif ft == "orphan_card":
                 row[1] = 99_999_999
             elif ft == "non_positive_amount":
@@ -642,6 +667,7 @@ def generate_dataset(scale: int = 50000, seed: int = 42, output_dir: str = RAW_D
     manifest = {
         "scale": scale,
         "seed": seed,
+        "chunk_sizes": effective_chunk_sizes,
         "total_raw_rows": total_raw,
         "total_clean_rows": total_clean,
         "total_injected_faults": total_injected,

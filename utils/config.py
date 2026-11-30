@@ -128,6 +128,17 @@ SUPPORT_TICKETS_RAW = os.path.join(RAW_DIR, "support_tickets.csv")
 SUPPORT_TICKETS_CURATED = os.path.join(CURATED_DIR, "support_tickets.csv")
 SUPPORT_TICKETS_BAD = os.path.join(BAD_RECORDS_DIR, "support_tickets_bad.csv")
 
+# Streaming chunk sizes for high-volume entity pipelines
+TRANSACTIONS_CHUNKSIZE = 250_000
+LOAN_PAYMENTS_CHUNKSIZE = 200_000
+CARD_TRANSACTIONS_CHUNKSIZE = 300_000
+
+PIPELINE_CHUNKSIZES = {
+    "transactions": TRANSACTIONS_CHUNKSIZE,
+    "loan_payments": LOAN_PAYMENTS_CHUNKSIZE,
+    "card_transactions": CARD_TRANSACTIONS_CHUNKSIZE,
+}
+
 # Validation constants
 EMAIL_REGEX = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
 CREDIT_SCORE_MIN = 300
