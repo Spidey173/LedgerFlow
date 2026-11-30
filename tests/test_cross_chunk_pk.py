@@ -5,15 +5,10 @@ The pipeline_runner tracks PKs that were emitted as clean in earlier chunks
 and quarantines later occurrences with stage "Primary Key Constraint", even
 though each individual chunk would otherwise look valid on its own.
 """
-import io
 import os
-import sys
 import tempfile
 
 import pandas as pd
-import pytest
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from utils.pipeline_runner import run_entity_pipeline
 from validation.transaction_validation import validate_transactions
