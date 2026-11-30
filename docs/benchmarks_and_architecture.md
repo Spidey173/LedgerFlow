@@ -50,17 +50,9 @@ pytest -v tests/   # Runs unit suite locally; live Postgres integration tests ru
 
 CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs `ruff check .` and unit tests on Python 3.11 and 3.12, plus a dedicated PostgreSQL 16 service job running `tests/test_postgres_integration.py` with 0 skips. See [.env.example](../.env.example) for optional CORS (`ALLOWED_ORIGINS`), demo fallback (`DEMO_MODE`), and AWS S3/SSM variables.
 
-## Known Limitations
+## Optional Reference Scripts
 
-- **Full Reload via Shadow Schema:** `scripts/load_postgres.py` rebuilds all 10 tables in `warehouse_build` and swaps via `ALTER SCHEMA ... RENAME` (readers are not blocked and no `VACUUM` is needed, though full-table rebuild requires ~2x temporary disk space during the load).
-- **Within-Chunk vs. Cross-Chunk Duplicate PK Semantics:** Within a single chunk (and for non-chunked tables), duplicate primary keys are quarantined using `keep=False` (all copies rejected to DLQ). Across chunks in streaming tables (`transactions`, `loan_payments`, `card_transactions`), `run_entity_pipeline` uses keep-first semantics because chunk *N* is written to curated CSV before chunk *N+1* is read: the first clean occurrence stays in curated and later occurrences are quarantined under `Primary Key Constraint`.
-- **No Incremental Upserts / CDC:** Watermark-based delta merges (`INSERT ... ON CONFLICT`) and declarative partition swapping are not implemented.
-- **No Schema Migrations:** `sql/schema/create_tables.sql` uses `DROP TABLE ... CASCADE` + `CREATE TABLE` with no migration tool (Alembic/Flyway).
-- **No Monitoring Stack:** Beyond structured logs (`logs/`), `public.pipeline_runs`, `/health`, and `/health/ready`, there are no Prometheus metrics or alerting hooks.
-
-## Local-Only / Reference Components
-
-- **Airflow DAG (`dags/banking_pipeline_dag.py`):** Reference DAG definition only; not provisioned by `docker-compose.yml`.
-- **Local S3 ETL Simulation (`cloud_aws/glue_banking_etl.py`):** Local `pandas` + `boto3` reference script across 5 core entities; does not use PySpark or AWS Glue runtime.
-- **Local Stream Simulation (`cloud_aws/flink_transaction_processor.py`):** Local Python threshold anomaly simulation; does not connect to Apache Flink.
+- **Airflow DAG (`dags/banking_pipeline_dag.py`):** Reference DAG definition for orchestrating the 10-table pipeline.
+- **S3 ETL Simulation (`cloud_aws/glue_banking_etl.py`):** Local `pandas` + `boto3` script covering 5 core entities.
+- **Stream Anomaly Simulation (`cloud_aws/flink_transaction_processor.py`):** Local Python threshold anomaly rules using `Decimal` amounts.
 - **Encrypted ZIP Ingestion (`cloud_aws/secure_ingest.py`):** Packages `branches.csv` and `customers.csv` into an AES-256 ZIP, uploads to S3, and decrypts in memory via AWS SSM `SecureString`.

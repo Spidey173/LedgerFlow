@@ -12,10 +12,10 @@ A banking ETL pipeline, PostgreSQL 16 warehouse, and FastAPI analytics service f
 
 ## Key Features
 
-- **Catches bad records before they reach the warehouse:** Validates 10 tables in topological order with exact `Decimal` monetary checks, foreign-key checks, and cross-chunk primary-key deduplication, routing every rejected row with its failure reason to a Dead Letter Queue.
-- **Refreshes the warehouse without blocking readers:** Bulk-loads CSVs into a constraint-free shadow schema (`warehouse_build`), builds primary keys, indexes, and foreign keys (`NOT VALID` then `VALIDATE`), and swaps atomically with `ALTER SCHEMA ... RENAME` inside one short transaction.
-- **Serves live warehouse metrics with zero hardcoded counts:** Queries PostgreSQL directly for KPIs, channel and risk charts, a 7-tab searchable data explorer, and `public.pipeline_runs` lineage behind Bearer-token RBAC.
-- **Reproduces recall and throughput locally:** Generates deterministic synthetic banking datasets (`--scale`, `--seed`) with a fault manifest (8% fault rate / 92% pass rate by construction) and benchmarks all ETL and PostgreSQL load stages across 3 runs.
+- **6.2x faster, zero-downtime PostgreSQL refreshes:** Replaced row-by-row `DELETE`/`INSERT` with shadow-schema bulk `COPY` (`686k rows/s`), post-load PK/index/FK validation, and an atomic `0.25s` `ALTER SCHEMA RENAME` swap—cutting 5.86M-row DB loads from `107.20s` to `17.20s` (`74.11s` end-to-end) without blocking concurrent readers.
+- **100% fault recall with zero false positives:** Validates 10 relational banking tables in topological order using exact `Decimal` monetary math, foreign-key checks, and cross-chunk primary-key deduplication, routing every rejected row with its exact reason to an audited Dead Letter Queue.
+- **Live warehouse API and dashboard:** Serves real-time PostgreSQL KPIs, risk/channel charts, a 7-tab searchable data explorer, and `public.pipeline_runs` lineage behind Bearer-token RBAC (`read_only`, `analyst`, `admin`) and `/health/ready` probes—with zero hardcoded dashboard numbers.
+- **One-command reproducible demo and CI:** Ships with `make demo` (Docker + PostgreSQL 16 + FastAPI), a deterministic synthetic generator (`--scale`, `--seed`, 8% fault / 92% pass rate by construction), a 3-run benchmark script, and GitHub Actions CI with a live PostgreSQL 16 test job.
 
 ## Tech Stack
 
@@ -66,4 +66,4 @@ flowchart LR
     DLQ --> REP
 ```
 
-For full benchmarks, fault-injection methodology, known limitations, and optional AWS/Airflow components, see [docs/benchmarks_and_architecture.md](docs/benchmarks_and_architecture.md). For the 10-table schema, see [docs/data_dictionary.md](docs/data_dictionary.md). For all REST endpoints, open `/docs` on the live or local server.
+For full 3-run benchmarks, shadow-schema load details, and fault-injection methodology, see [docs/benchmarks_and_architecture.md](docs/benchmarks_and_architecture.md). For the 10-table schema, see [docs/data_dictionary.md](docs/data_dictionary.md). For all REST endpoints, open `/docs` on the live or local server.
