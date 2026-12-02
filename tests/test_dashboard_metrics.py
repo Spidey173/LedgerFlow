@@ -135,3 +135,49 @@ def test_dashboard_metrics_exposes_aggregates_only_no_row_level_data(monkeypatch
     assert "data.samples" not in html
 
 
+def test_dashboard_template_loads_from_any_working_directory(monkeypatch, tmp_path):
+    """Verify templates/dashboard.html loads via Path regardless of cwd and serves via / and /dashboard-ui."""
+    from scripts.dashboard_view import TEMPLATE_PATH
+
+    assert TEMPLATE_PATH.exists()
+    assert TEMPLATE_PATH.name == "dashboard.html"
+    assert TEMPLATE_PATH.parent.name == "templates"
+
+    monkeypatch.chdir(tmp_path)
+    html = render_dashboard_html()
+    assert "<!DOCTYPE html>" in html
+    assert "Chart.js" in html or "chart.js" in html
+    assert "/dashboard-metrics" in html
+
+    client = TestClient(api_module.app)
+    for route in ("/", "/dashboard-ui"):
+        resp = client.get(route)
+        assert resp.status_code == 200
+        assert "<!DOCTYPE html>" in resp.text
+
+
+def test_render_dashboard_html_uses_lru_cache(monkeypatch):
+    """Verify render_dashboard_html caches the static template read via lru_cache(maxsize=1)."""
+    from pathlib import Path
+    import scripts.dashboard_view as dv
+
+    dv.render_dashboard_html.cache_clear()
+    read_calls = 0
+    original_read_text = Path.read_text
+
+    def counted_read_text(self, *args, **kwargs):
+        nonlocal read_calls
+        if self == dv.TEMPLATE_PATH:
+            read_calls += 1
+        return original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counted_read_text)
+    first = dv.render_dashboard_html()
+    second = dv.render_dashboard_html()
+    assert first == second
+    assert read_calls == 1
+    assert dv.render_dashboard_html.cache_info().maxsize == 1
+
+
+
+
