@@ -35,11 +35,23 @@ Opens the live dashboard at `http://localhost:8000/`, Swagger docs at `http://lo
 
 ### Option 2: Local Python (requires PostgreSQL 16)
 
+**macOS / Linux:**
 ```bash
-pip install -r requirements-dev.txt
+python3.12 -m venv .venv && source .venv/bin/activate
+make install
 cp .env.example .env
-python3 scripts/generate_synthetic_data.py --scale 50000 --seed 42 && python3 scripts/run_pipeline.py
-python3 scripts/load_postgres.py --analytics && uvicorn scripts.api:app --reload
+python scripts/generate_synthetic_data.py --scale 50000 --seed 42 && python scripts/run_pipeline.py
+python scripts/load_postgres.py --analytics && uvicorn scripts.api:app --reload
+```
+
+**Windows (PowerShell):**
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip; pip install -r requirements-dev.txt
+Copy-Item .env.example .env
+python scripts/generate_synthetic_data.py --scale 50000 --seed 42; python scripts/run_pipeline.py
+python scripts/load_postgres.py --analytics; uvicorn scripts.api:app --reload
 ```
 
 ### Required Environment Variables

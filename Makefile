@@ -1,4 +1,4 @@
-.PHONY: all run test test-db lint format demo demo-down etl load api docker clean help
+.PHONY: all install run test test-db lint format demo demo-down etl load api docker clean help
 
 DEMO_PG_PASS ?= demo_postgres_pass
 DEMO_API_KEYS ?= demo-read:read_only,demo-analyst:analyst,demo-admin:admin
@@ -6,6 +6,9 @@ DEMO_DB_PORT ?= 5432
 DEMO_API_PORT ?= 8000
 
 all: run
+
+install:
+	python3 -m pip install --upgrade pip && python3 -m pip install -r requirements-dev.txt
 
 run:
 	bash run_all.sh
@@ -84,6 +87,7 @@ aws-secure:
 
 help:
 	@echo "LedgerFlow: Modern Banking Data Platform - Available Commands:"
+	@echo "  make install      - Upgrade pip and install dev dependencies (requirements-dev.txt)"
 	@echo "  make run          - Run unit tests and full 10-dataset ETL pipeline"
 	@echo "  make test         - Run pytest test suite"
 	@echo "  make test-db      - Initialize local PostgreSQL test database schema"
