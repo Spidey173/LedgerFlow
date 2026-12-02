@@ -8,13 +8,13 @@ A banking ETL pipeline, PostgreSQL 16 warehouse, and FastAPI analytics service f
 
 🔗 **[Live Executive Dashboard](https://ledgerflow17.vercel.app/)** | 📑 **[DLQ Audit Report](https://ledgerflow17.vercel.app/audit-report)** | ⚡ **[Swagger API Docs](https://ledgerflow17.vercel.app/docs)** | 📦 **[GitHub Repository](https://github.com/Spidey173/LedgerFlow)**
 
-![LedgerFlow Dashboard](docs/dashboard-placeholder.png)
+![LedgerFlow Dashboard](docs/dashboard.png)
 
 ## Key Features
 
 - **6.2x faster, zero-downtime PostgreSQL refreshes:** Replaced row-by-row `DELETE`/`INSERT` with shadow-schema bulk `COPY` (`686k rows/s`), post-load PK/index/FK validation, and an atomic `0.25s` `ALTER SCHEMA RENAME` swap—cutting 5.86M-row DB loads from `107.20s` to `17.20s` (`74.11s` end-to-end) without blocking concurrent readers.
 - **100% fault recall with zero false positives:** Validates 10 relational banking tables in topological order using exact `Decimal` monetary math, foreign-key checks, and cross-chunk primary-key deduplication, routing every rejected row with its exact reason to an audited Dead Letter Queue.
-- **Live warehouse API and dashboard:** Serves real-time PostgreSQL KPIs, risk/channel charts, a 7-tab searchable data explorer, and `public.pipeline_runs` lineage behind Bearer-token RBAC (`read_only`, `analyst`, `admin`) and `/health/ready` probes—with zero hardcoded dashboard numbers.
+- **Live warehouse API and dashboard:** Serves real-time PostgreSQL KPIs, risk/channel charts, a 6-tab searchable aggregate explorer, and `public.pipeline_runs` lineage behind Bearer-token RBAC (`read_only`, `analyst`, `admin`) and `/health/ready` probes—with zero hardcoded dashboard numbers.
 - **One-command reproducible demo and CI:** Ships with `make demo` (Docker + PostgreSQL 16 + FastAPI), a deterministic synthetic generator (`--scale`, `--seed`, 8% fault / 92% pass rate by construction), a 3-run benchmark script, and GitHub Actions CI with a live PostgreSQL 16 test job.
 
 ## Tech Stack
