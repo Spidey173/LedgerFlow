@@ -21,7 +21,29 @@ from utils.db import (
 )
 from utils.logger import get_logger
 from scripts.dashboard_view import render_dashboard_html
+from scripts.demo_data import (
+    DEMO_ACCOUNTS,
+    DEMO_C360,
+    DEMO_CARDS,
+    DEMO_CUSTOMERS,
+    DEMO_KPIS,
+    DEMO_LOANS,
+    DEMO_SEGMENTS,
+    DEMO_TRANSACTIONS,
+)
 from scripts.generate_audit_report import generate_audit_report_html
+from scripts.schemas import (
+    AccountRecord,
+    CardRecord,
+    Customer360Record,
+    CustomerDetailResponse,
+    CustomerRecord,
+    DashboardMetricsResponse,
+    DashboardSummaryResponse,
+    LoanRecord,
+    PaginatedResponse,
+    TransactionRecord,
+)
 
 logger = get_logger("api_service")
 
@@ -59,7 +81,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=app_config.ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
@@ -118,93 +140,56 @@ def require_role(min_role: str = "read_only"):
 
     return dependency
 
-# Explicit Demo Demonstration Data (Used ONLY when DEMO_MODE=true)
-DEMO_KPIS = {
-    "total_customers": 55050,
-    "total_accounts": 87177,
-    "total_deposits": 3988526118.95,
-    "total_active_loans": 13098,
-    "active_loan_portfolio": 5462884935.72,
-    "active_cards": 48143,
-    "lifetime_transactions": 1835551,
-    "lifetime_card_transactions": 2521980,
-    "total_fraud_transactions": 12634
-}
 
-DEMO_SEGMENTS = [
-    {"customer_segment": "Premium / Low Risk", "count": 5058},
-    {"customer_segment": "Standard / Moderate Risk", "count": 15121},
-    {"customer_segment": "Subprime / High Risk", "count": 34871}
-]
+def _query_paginated_entity(
+    select_clause: str,
+    from_and_where_clause: str,
+    order_by_clause: str,
+    params: list,
+    limit: int,
+    offset: int,
+    demo_records: list,
+) -> dict:
+    """Execute a COUNT(*) + paginated SELECT with shared error handling and demo fallback."""
+    conn = get_db()
+    if conn:
+        try:
+            with managed_cursor(conn) as cursor:
+                count_query = f"SELECT COUNT(*) AS total {from_and_where_clause}"
+                cursor.execute(count_query, params)
+                count_row = cursor.fetchone()
+                if isinstance(count_row, dict):
+                    raw_total = count_row.get("total") if "total" in count_row else count_row.get("count", 0)
+                    total = int(raw_total or 0)
+                elif count_row:
+                    total = int(count_row[0] or 0)
+                else:
+                    total = 0
 
-DEMO_CUSTOMERS = [
-    {"customer_id": 101, "name": "Jane Doe", "gender": "Female", "date_of_birth": "1990-04-12", "city": "New York", "state": "NY", "email": "jane.doe@example.com", "occupation": "Software Engineer", "annual_income": 85000.0, "credit_score": 720, "customer_segment": "Premium / Low Risk"},
-    {"customer_id": 102, "name": "Alexander Smith", "gender": "Male", "date_of_birth": "1985-08-22", "city": "Chicago", "state": "IL", "email": "a.smith@example.com", "occupation": "Financial Analyst", "annual_income": 95000.0, "credit_score": 765, "customer_segment": "Premium / Low Risk"},
-    {"customer_id": 103, "name": "Maria Garcia", "gender": "Female", "date_of_birth": "1993-11-05", "city": "Austin", "state": "TX", "email": "m.garcia@example.com", "occupation": "Marketing Director", "annual_income": 68000.0, "credit_score": 680, "customer_segment": "Standard / Moderate Risk"},
-    {"customer_id": 104, "name": "David Chen", "gender": "Male", "date_of_birth": "1988-02-18", "city": "San Francisco", "state": "CA", "email": "d.chen@example.com", "occupation": "Data Architect", "annual_income": 125000.0, "credit_score": 790, "customer_segment": "Premium / Low Risk"},
-    {"customer_id": 105, "name": "Sarah Jenkins", "gender": "Female", "date_of_birth": "1996-07-30", "city": "Seattle", "state": "WA", "email": "s.jenkins@example.com", "occupation": "Product Manager", "annual_income": 58000.0, "credit_score": 640, "customer_segment": "Subprime / High Risk"}
-]
+                data_query = f"{select_clause} {from_and_where_clause} {order_by_clause} LIMIT %s OFFSET %s"
+                cursor.execute(data_query, [*params, limit, offset])
+                rows = cursor.fetchall()
+                return {
+                    "total": total,
+                    "data": rows,
+                    "source": "live_postgres",
+                    "limit": limit,
+                    "offset": offset,
+                }
+        except Exception as e:
+            handle_db_error(str(e))
+    else:
+        handle_db_error("PostgreSQL connection unavailable")
 
-DEMO_ACCOUNTS = [
-    {"account_id": 1001, "customer_id": 101, "branch_id": 1, "account_type": "Savings", "balance": 15450.50, "open_date": "2020-03-15", "status": "Active"},
-    {"account_id": 1002, "customer_id": 101, "branch_id": 1, "account_type": "Current", "balance": 4820.00, "open_date": "2021-06-20", "status": "Active"},
-    {"account_id": 1003, "customer_id": 102, "branch_id": 2, "account_type": "Salary", "balance": 28900.75, "open_date": "2019-11-01", "status": "Active"},
-    {"account_id": 1004, "customer_id": 103, "branch_id": 3, "account_type": "Savings", "balance": 12400.00, "open_date": "2022-01-10", "status": "Active"},
-    {"account_id": 1005, "customer_id": 104, "branch_id": 1, "account_type": "Fixed Deposit", "balance": 75000.00, "open_date": "2020-08-14", "status": "Active"}
-]
-
-DEMO_TRANSACTIONS = [
-    {"transaction_id": 5001, "account_id": 1001, "txn_date": "2026-03-15 14:22:00", "txn_type": "Deposit", "amount": 1500.0, "channel": "Mobile App", "merchant_category": "Direct Deposit"},
-    {"transaction_id": 5002, "account_id": 1001, "txn_date": "2026-03-16 09:15:00", "txn_type": "Withdrawal", "amount": 120.0, "channel": "ATM", "merchant_category": "Cash Withdrawal"},
-    {"transaction_id": 5003, "account_id": 1001, "txn_date": "2026-03-17 19:40:00", "txn_type": "Transfer Out", "amount": 350.0, "channel": "UPI", "merchant_category": "Peer-to-Peer Transfer"},
-    {"transaction_id": 5004, "account_id": 1002, "txn_date": "2026-03-18 11:05:00", "txn_type": "Deposit", "amount": 2500.0, "channel": "Online Banking", "merchant_category": "Salary Credit"},
-    {"transaction_id": 5005, "account_id": 1003, "txn_date": "2026-03-19 16:30:00", "txn_type": "Fee Debit", "amount": 15.0, "channel": "Branch", "merchant_category": "Account Maintenance"}
-]
-
-DEMO_LOANS = [
-    {"loan_id": 201, "customer_id": 101, "branch_id": 1, "loan_type": "Home Loan", "loan_amount": 250000.0, "interest_rate": 6.5, "term_months": 180, "start_date": "2024-01-10", "status": "Active"},
-    {"loan_id": 202, "customer_id": 102, "branch_id": 2, "loan_type": "Auto Loan", "loan_amount": 32000.0, "interest_rate": 5.8, "term_months": 60, "start_date": "2023-05-15", "status": "Active"},
-    {"loan_id": 203, "customer_id": 104, "branch_id": 1, "loan_type": "Personal Loan", "loan_amount": 15000.0, "interest_rate": 9.2, "term_months": 36, "start_date": "2025-02-01", "status": "Active"}
-]
-
-DEMO_CARDS = [
-    {"card_id": 301, "customer_id": 101, "account_id": 1001, "card_type": "Credit - Platinum", "issue_date": "2023-01-01", "expiry_date": "2028-01-01", "credit_limit": 10000.0, "status": "Active"},
-    {"card_id": 302, "customer_id": 101, "account_id": 1002, "card_type": "Debit", "issue_date": "2022-06-15", "expiry_date": "2027-06-15", "credit_limit": 0.0, "status": "Active"},
-    {"card_id": 303, "customer_id": 102, "account_id": 1003, "card_type": "Credit - Gold", "issue_date": "2023-09-10", "expiry_date": "2028-09-10", "credit_limit": 7500.0, "status": "Active"}
-]
-
-DEMO_C360 = [
-    {
-        "customer_id": 101,
-        "name": "Jane Doe",
-        "annual_income": 85000.0,
-        "credit_score": 720,
-        "total_accounts": 2,
-        "total_deposit_balance": 20270.50,
-        "total_loans": 1,
-        "active_loan_amount": 250000.0,
-        "total_cards": 2,
-        "total_credit_limit": 10000.0,
-        "lifetime_transactions": 34,
-        "lifetime_transaction_volume": 12850.0,
-        "customer_segment": "Premium / Low Risk"
-    },
-    {
-        "customer_id": 102,
-        "name": "Alexander Smith",
-        "annual_income": 95000.0,
-        "credit_score": 765,
-        "total_accounts": 1,
-        "total_deposit_balance": 28900.75,
-        "total_loans": 1,
-        "active_loan_amount": 32000.0,
-        "total_cards": 1,
-        "total_credit_limit": 7500.0,
-        "lifetime_transactions": 28,
-        "lifetime_transaction_volume": 14200.0,
-        "customer_segment": "Premium / Low Risk"
+    sliced = demo_records[offset : offset + limit]
+    return {
+        "total": len(demo_records),
+        "data": sliced,
+        "source": "demo_mode_cache",
+        "limit": limit,
+        "offset": offset,
     }
-]
+
 
 def get_db():
     if not PSYCOPG2_AVAILABLE:
@@ -334,40 +319,31 @@ def readiness_check():
         }
     }
 
-@app.get("/customers")
+@app.get("/customers", response_model=PaginatedResponse[CustomerRecord])
 def get_customers(
     limit: int = Query(50, ge=1, le=200, description="Page size limit (1 to 200)"),
     offset: int = Query(0, ge=0, description="Offset index"),
     city: Optional[str] = Query(None, max_length=100),
     user_context: dict = Depends(require_role("read_only"))
 ):
-    conn = get_db()
-    if conn:
-        try:
-            with managed_cursor(conn) as cursor:
-                query = "SELECT customer_id, name, gender, city, state, email, occupation, annual_income, credit_score, join_date FROM customers WHERE 1=1"
-                params = []
-                if city:
-                    query += " AND LOWER(city) = LOWER(%s)"
-                    params.append(city)
-                query += " ORDER BY customer_id LIMIT %s OFFSET %s"
-                params.extend([limit, offset])
-                cursor.execute(query, params)
-                rows = cursor.fetchall()
-                return {"total": len(rows), "data": rows, "source": "live_postgres", "limit": limit, "offset": offset}
-        except Exception as e:
-            handle_db_error(str(e))
-    else:
-        handle_db_error("PostgreSQL connection unavailable")
-
-    # Demo fallback only reached if DEMO_MODE=True
-    filtered = DEMO_CUSTOMERS
+    from_where = "FROM customers WHERE 1=1"
+    params = []
     if city:
-        filtered = [c for c in filtered if c["city"].lower() == city.lower()]
-    sliced = filtered[offset : offset + limit]
-    return {"total": len(sliced), "data": sliced, "source": "demo_mode_cache", "limit": limit, "offset": offset}
+        from_where += " AND LOWER(city) = LOWER(%s)"
+        params.append(city)
 
-@app.get("/customer/{customer_id}")
+    filtered_demo = [c for c in DEMO_CUSTOMERS if c["city"].lower() == city.lower()] if city else DEMO_CUSTOMERS
+    return _query_paginated_entity(
+        select_clause="SELECT customer_id, name, gender, city, state, email, occupation, annual_income, credit_score, join_date",
+        from_and_where_clause=from_where,
+        order_by_clause="ORDER BY customer_id",
+        params=params,
+        limit=limit,
+        offset=offset,
+        demo_records=filtered_demo,
+    )
+
+@app.get("/customer/{customer_id}", response_model=CustomerDetailResponse)
 def get_customer_detail(
     customer_id: int,
     user_context: dict = Depends(require_role("read_only"))
@@ -428,7 +404,7 @@ def get_customer_detail(
         "source": "demo_mode_cache"
     }
 
-@app.get("/accounts")
+@app.get("/accounts", response_model=PaginatedResponse[AccountRecord])
 def get_accounts(
     customer_id: Optional[int] = Query(None, gt=0),
     account_type: Optional[str] = Query(None, max_length=50),
@@ -436,69 +412,55 @@ def get_accounts(
     offset: int = Query(0, ge=0),
     user_context: dict = Depends(require_role("read_only"))
 ):
-    conn = get_db()
-    if conn:
-        try:
-            with managed_cursor(conn) as cursor:
-                query = "SELECT * FROM accounts WHERE 1=1"
-                params = []
-                if customer_id:
-                    query += " AND customer_id = %s"
-                    params.append(customer_id)
-                if account_type:
-                    query += " AND LOWER(account_type) = LOWER(%s)"
-                    params.append(account_type)
-                query += " ORDER BY account_id LIMIT %s OFFSET %s"
-                params.extend([limit, offset])
-                cursor.execute(query, params)
-                rows = cursor.fetchall()
-                return {"total": len(rows), "data": rows, "source": "live_postgres", "limit": limit, "offset": offset}
-        except Exception as e:
-            handle_db_error(str(e))
-    else:
-        handle_db_error("PostgreSQL connection unavailable")
-
-    filtered = DEMO_ACCOUNTS
+    from_where = "FROM accounts WHERE 1=1"
+    params = []
     if customer_id:
-        filtered = [a for a in filtered if a["customer_id"] == customer_id]
+        from_where += " AND customer_id = %s"
+        params.append(customer_id)
     if account_type:
-        filtered = [a for a in filtered if a["account_type"].lower() == account_type.lower()]
-    sliced = filtered[offset : offset + limit]
-    return {"total": len(sliced), "data": sliced, "source": "demo_mode_cache", "limit": limit, "offset": offset}
+        from_where += " AND LOWER(account_type) = LOWER(%s)"
+        params.append(account_type)
 
-@app.get("/transactions")
+    filtered_demo = DEMO_ACCOUNTS
+    if customer_id:
+        filtered_demo = [a for a in filtered_demo if a["customer_id"] == customer_id]
+    if account_type:
+        filtered_demo = [a for a in filtered_demo if a["account_type"].lower() == account_type.lower()]
+    return _query_paginated_entity(
+        select_clause="SELECT *",
+        from_and_where_clause=from_where,
+        order_by_clause="ORDER BY account_id",
+        params=params,
+        limit=limit,
+        offset=offset,
+        demo_records=filtered_demo,
+    )
+
+@app.get("/transactions", response_model=PaginatedResponse[TransactionRecord])
 def get_transactions(
     account_id: Optional[int] = Query(None, gt=0),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     user_context: dict = Depends(require_role("read_only"))
 ):
-    conn = get_db()
-    if conn:
-        try:
-            with managed_cursor(conn) as cursor:
-                query = "SELECT * FROM transactions WHERE 1=1"
-                params = []
-                if account_id:
-                    query += " AND account_id = %s"
-                    params.append(account_id)
-                query += " ORDER BY txn_date DESC, transaction_id DESC LIMIT %s OFFSET %s"
-                params.extend([limit, offset])
-                cursor.execute(query, params)
-                rows = cursor.fetchall()
-                return {"total": len(rows), "data": rows, "source": "live_postgres", "limit": limit, "offset": offset}
-        except Exception as e:
-            handle_db_error(str(e))
-    else:
-        handle_db_error("PostgreSQL connection unavailable")
-
-    filtered = DEMO_TRANSACTIONS
+    from_where = "FROM transactions WHERE 1=1"
+    params = []
     if account_id:
-        filtered = [t for t in filtered if t["account_id"] == account_id]
-    sliced = filtered[offset : offset + limit]
-    return {"total": len(sliced), "data": sliced, "source": "demo_mode_cache", "limit": limit, "offset": offset}
+        from_where += " AND account_id = %s"
+        params.append(account_id)
 
-@app.get("/loans")
+    filtered_demo = [t for t in DEMO_TRANSACTIONS if t["account_id"] == account_id] if account_id else DEMO_TRANSACTIONS
+    return _query_paginated_entity(
+        select_clause="SELECT *",
+        from_and_where_clause=from_where,
+        order_by_clause="ORDER BY txn_date DESC, transaction_id DESC",
+        params=params,
+        limit=limit,
+        offset=offset,
+        demo_records=filtered_demo,
+    )
+
+@app.get("/loans", response_model=PaginatedResponse[LoanRecord])
 def get_loans(
     customer_id: Optional[int] = Query(None, gt=0),
     status: Optional[str] = Query(None, max_length=50),
@@ -506,37 +468,31 @@ def get_loans(
     offset: int = Query(0, ge=0),
     user_context: dict = Depends(require_role("read_only"))
 ):
-    conn = get_db()
-    if conn:
-        try:
-            with managed_cursor(conn) as cursor:
-                query = "SELECT * FROM loans WHERE 1=1"
-                params = []
-                if customer_id:
-                    query += " AND customer_id = %s"
-                    params.append(customer_id)
-                if status:
-                    query += " AND LOWER(status) = LOWER(%s)"
-                    params.append(status)
-                query += " ORDER BY loan_id LIMIT %s OFFSET %s"
-                params.extend([limit, offset])
-                cursor.execute(query, params)
-                rows = cursor.fetchall()
-                return {"total": len(rows), "data": rows, "source": "live_postgres", "limit": limit, "offset": offset}
-        except Exception as e:
-            handle_db_error(str(e))
-    else:
-        handle_db_error("PostgreSQL connection unavailable")
-
-    filtered = DEMO_LOANS
+    from_where = "FROM loans WHERE 1=1"
+    params = []
     if customer_id:
-        filtered = [loan for loan in filtered if loan["customer_id"] == customer_id]
+        from_where += " AND customer_id = %s"
+        params.append(customer_id)
     if status:
-        filtered = [loan for loan in filtered if loan["status"].lower() == status.lower()]
-    sliced = filtered[offset : offset + limit]
-    return {"total": len(sliced), "data": sliced, "source": "demo_mode_cache", "limit": limit, "offset": offset}
+        from_where += " AND LOWER(status) = LOWER(%s)"
+        params.append(status)
 
-@app.get("/cards")
+    filtered_demo = DEMO_LOANS
+    if customer_id:
+        filtered_demo = [loan for loan in filtered_demo if loan["customer_id"] == customer_id]
+    if status:
+        filtered_demo = [loan for loan in filtered_demo if loan["status"].lower() == status.lower()]
+    return _query_paginated_entity(
+        select_clause="SELECT *",
+        from_and_where_clause=from_where,
+        order_by_clause="ORDER BY loan_id",
+        params=params,
+        limit=limit,
+        offset=offset,
+        demo_records=filtered_demo,
+    )
+
+@app.get("/cards", response_model=PaginatedResponse[CardRecord])
 def get_cards(
     customer_id: Optional[int] = Query(None, gt=0),
     card_type: Optional[str] = Query(None, max_length=50),
@@ -544,69 +500,59 @@ def get_cards(
     offset: int = Query(0, ge=0),
     user_context: dict = Depends(require_role("read_only"))
 ):
-    conn = get_db()
-    if conn:
-        try:
-            with managed_cursor(conn) as cursor:
-                query = "SELECT * FROM cards WHERE 1=1"
-                params = []
-                if customer_id:
-                    query += " AND customer_id = %s"
-                    params.append(customer_id)
-                if card_type:
-                    query += " AND LOWER(card_type) = LOWER(%s)"
-                    params.append(card_type)
-                query += " ORDER BY card_id LIMIT %s OFFSET %s"
-                params.extend([limit, offset])
-                cursor.execute(query, params)
-                rows = cursor.fetchall()
-                return {"total": len(rows), "data": rows, "source": "live_postgres", "limit": limit, "offset": offset}
-        except Exception as e:
-            handle_db_error(str(e))
-    else:
-        handle_db_error("PostgreSQL connection unavailable")
-
-    filtered = DEMO_CARDS
+    from_where = "FROM cards WHERE 1=1"
+    params = []
     if customer_id:
-        filtered = [c for c in filtered if c["customer_id"] == customer_id]
+        from_where += " AND customer_id = %s"
+        params.append(customer_id)
     if card_type:
-        filtered = [c for c in filtered if c["card_type"].lower() == card_type.lower()]
-    sliced = filtered[offset : offset + limit]
-    return {"total": len(sliced), "data": sliced, "source": "demo_mode_cache", "limit": limit, "offset": offset}
+        from_where += " AND LOWER(card_type) = LOWER(%s)"
+        params.append(card_type)
 
-@app.get("/customer-360")
+    filtered_demo = DEMO_CARDS
+    if customer_id:
+        filtered_demo = [c for c in filtered_demo if c["customer_id"] == customer_id]
+    if card_type:
+        filtered_demo = [c for c in filtered_demo if c["card_type"].lower() == card_type.lower()]
+    return _query_paginated_entity(
+        select_clause="SELECT *",
+        from_and_where_clause=from_where,
+        order_by_clause="ORDER BY card_id",
+        params=params,
+        limit=limit,
+        offset=offset,
+        demo_records=filtered_demo,
+    )
+
+@app.get("/customer-360", response_model=PaginatedResponse[Customer360Record])
 def get_customer_360(
     segment: Optional[str] = Query(None, max_length=100),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     user_context: dict = Depends(require_role("analyst"))
 ):
-    conn = get_db()
-    if conn:
-        try:
-            with managed_cursor(conn) as cursor:
-                query = "SELECT * FROM customer_360 WHERE 1=1"
-                params = []
-                if segment:
-                    query += " AND customer_segment ILIKE %s"
-                    params.append(f"%{segment}%")
-                query += " ORDER BY total_deposit_balance DESC LIMIT %s OFFSET %s"
-                params.extend([limit, offset])
-                cursor.execute(query, params)
-                rows = cursor.fetchall()
-                return {"total": len(rows), "data": rows, "source": "live_postgres", "limit": limit, "offset": offset}
-        except Exception as e:
-            handle_db_error(str(e))
-    else:
-        handle_db_error("PostgreSQL connection unavailable")
-
-    filtered = DEMO_C360
+    from_where = "FROM customer_360 WHERE 1=1"
+    params = []
     if segment:
-        filtered = [c for c in filtered if segment.lower() in c["customer_segment"].lower()]
-    sliced = filtered[offset : offset + limit]
-    return {"total": len(sliced), "data": sliced, "source": "demo_mode_cache", "limit": limit, "offset": offset}
+        from_where += " AND customer_segment ILIKE %s"
+        params.append(f"%{segment}%")
 
-@app.get("/dashboard")
+    filtered_demo = (
+        [c for c in DEMO_C360 if segment.lower() in c["customer_segment"].lower()]
+        if segment
+        else DEMO_C360
+    )
+    return _query_paginated_entity(
+        select_clause="SELECT *",
+        from_and_where_clause=from_where,
+        order_by_clause="ORDER BY total_deposit_balance DESC",
+        params=params,
+        limit=limit,
+        offset=offset,
+        demo_records=filtered_demo,
+    )
+
+@app.get("/dashboard", response_model=DashboardSummaryResponse)
 def get_dashboard_summary(
     user_context: dict = Depends(require_role("analyst"))
 ):
@@ -651,7 +597,7 @@ def get_dashboard_summary(
     }
 
 
-@app.get("/dashboard-metrics")
+@app.get("/dashboard-metrics", response_model=DashboardMetricsResponse)
 def get_dashboard_metrics():
     """
     Public aggregate metrics endpoint powering the browser dashboard UI.
@@ -683,7 +629,7 @@ def get_dashboard_metrics():
                 """
             )
             raw_kpis = cur.fetchone() or {}
-            kpis = {k: (float(v) if hasattr(v, "as_tuple") else v) for k, v in raw_kpis.items()}
+            kpis = dict(raw_kpis)
 
             entity_order = [
                 ("card_transactions", "Card Txns"),
@@ -771,7 +717,7 @@ def get_dashboard_metrics():
                     {
                         "channel": r["channel"],
                         "count": int(r["count"]),
-                        "volume": float(r["volume"]),
+                        "volume": r["volume"],
                     }
                     for r in cur.fetchall()
                 ]
@@ -783,11 +729,7 @@ def get_dashboard_metrics():
                 for r in rows:
                     out.append(
                         {
-                            k: (
-                                float(v)
-                                if hasattr(v, "as_tuple")
-                                else (v.isoformat() if hasattr(v, "isoformat") else v)
-                            )
+                            k: (v.isoformat() if hasattr(v, "isoformat") else v)
                             for k, v in r.items()
                         }
                     )

@@ -167,6 +167,87 @@ def test_cors_restriction(monkeypatch):
     assert response.status_code in (200, 204)
 
 
+_SAMPLE_ROWS_BY_TABLE = {
+    "customer_360": {
+        "customer_id": 1,
+        "name": "Jane Doe",
+        "annual_income": "85000.00",
+        "credit_score": 720,
+        "total_accounts": 1,
+        "total_deposit_balance": "1500.00",
+        "total_loans": 1,
+        "active_loan_amount": "25000.00",
+        "total_cards": 1,
+        "total_credit_limit": "5000.00",
+        "lifetime_transactions": 10,
+        "lifetime_transaction_volume": "1200.00",
+        "customer_segment": "Premium / Low Risk",
+    },
+    "customers": {
+        "customer_id": 1,
+        "name": "Jane Doe",
+        "email": "jane@example.com",
+        "annual_income": "85000.00",
+        "credit_score": 720,
+    },
+    "accounts": {
+        "account_id": 10,
+        "customer_id": 1,
+        "branch_id": 1,
+        "account_type": "Savings",
+        "balance": "1500.00",
+        "status": "Active",
+    },
+    "transactions": {
+        "transaction_id": 100,
+        "account_id": 10,
+        "txn_date": "2026-01-01",
+        "txn_type": "Deposit",
+        "amount": "250.00",
+    },
+    "loans": {
+        "loan_id": 200,
+        "customer_id": 1,
+        "branch_id": 1,
+        "loan_type": "Home Loan",
+        "loan_amount": "25000.00",
+        "interest_rate": "6.50",
+        "term_months": 120,
+        "start_date": "2024-01-01",
+        "status": "Active",
+    },
+    "cards": {
+        "card_id": 300,
+        "customer_id": 1,
+        "account_id": 10,
+        "card_type": "Debit",
+        "issue_date": "2023-01-01",
+        "expiry_date": "2028-01-01",
+        "credit_limit": "0.00",
+        "status": "Active",
+    },
+}
+
+_SAMPLE_DASHBOARD_KPIS = {
+    "total_customers": 2,
+    "total_accounts": 5,
+    "total_deposits": "10000.00",
+    "total_active_loans": 1,
+    "active_loan_portfolio": "25000.00",
+    "active_cards": 3,
+    "lifetime_transactions": 20,
+    "lifetime_card_transactions": 15,
+    "total_fraud_transactions": 0,
+}
+
+
+def _sample_row_for_sql(sql_text: str) -> dict:
+    for tbl in ("customer_360", "card_transactions", "transactions", "accounts", "loans", "cards", "customers"):
+        if tbl in sql_text and tbl in _SAMPLE_ROWS_BY_TABLE:
+            return dict(_SAMPLE_ROWS_BY_TABLE[tbl])
+    return dict(_SAMPLE_ROWS_BY_TABLE["customers"])
+
+
 @pytest.mark.parametrize(
     "endpoint",
     [
@@ -199,14 +280,16 @@ def test_routes_close_cursor_before_connection_on_success_and_errors(monkeypatch
                     raise RuntimeError("fetch boom")
                 if "customer_segment" in self.last_sql:
                     return [{"customer_segment": "Premium / Low Risk", "count": 1}]
-                return [{"id": 1}]
+                return [_sample_row_for_sql(self.last_sql)]
 
             def fetchone(self):
                 if mode == "fetch_error":
                     raise RuntimeError("fetchone boom")
                 if "total_accounts" in self.last_sql:
-                    return {"total_accounts": 5, "total_customers": 2}
-                return {"customer_id": 1}
+                    return dict(_SAMPLE_DASHBOARD_KPIS)
+                if "COUNT(*) AS total" in self.last_sql:
+                    return {"total": 1}
+                return _sample_row_for_sql(self.last_sql)
 
             def close(self):
                 events.append("cursor_close")
@@ -413,5 +496,181 @@ def test_pg_pool_checkout_return_and_shutdown(monkeypatch):
     # 3. Shutdown closes all pooled connections
     db_mod.close_pg_pool()
     assert "closeall" in pool_events
+
+
+@pytest.mark.parametrize(
+    "endpoint,table_key,filter_qs,expected_filter_param",
+    [
+        ("/customers", "customers", "city=Austin", "Austin"),
+        ("/accounts", "accounts", "account_type=Savings", "Savings"),
+        ("/transactions", "transactions", "account_id=1001", 1001),
+        ("/loans", "loans", "status=Active", "Active"),
+        ("/cards", "cards", "card_type=Debit", "Debit"),
+        ("/customer-360", "customer_360", "segment=Premium", "%Premium%"),
+    ],
+)
+def test_paginated_endpoints_return_full_filtered_total(
+    monkeypatch, endpoint, table_key, filter_qs, expected_filter_param
+):
+    """Verify all 6 paginated endpoints run matching COUNT(*) + SELECT and return total matching rows."""
+    monkeypatch.setattr(config, "API_AUTH_ENABLED", False)
+    monkeypatch.setattr(config, "DEMO_MODE", False)
+
+    base_row = _SAMPLE_ROWS_BY_TABLE[table_key]
+    pk_key = next(iter(base_row))
+    row1 = {**base_row, pk_key: 1}
+    row2 = {**base_row, pk_key: 2}
+    row3 = {**base_row, pk_key: 3}
+    row4 = {**base_row, pk_key: 4}
+
+    scenarios = [
+        # (total_rows, limit, offset, returned_page_rows)
+        (50000, 2, 0, [row1, row2]),       # First page
+        (50000, 2, 2, [row3, row4]),       # Subsequent page
+        (50000, 10, 60000, []),            # Offset beyond available records
+        (0, 10, 0, []),                    # Empty table
+    ]
+
+    for total_rows, limit, offset, page_rows in scenarios:
+        executed = []
+
+        class PaginatedCursor:
+            def execute(self, query, params=None):
+                executed.append((query, list(params or [])))
+
+            def fetchone(self):
+                return {"total": total_rows}
+
+            def fetchall(self):
+                return page_rows
+
+            def close(self):
+                pass
+
+        class PaginatedConn:
+            def cursor(self):
+                return PaginatedCursor()
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr("scripts.api.get_db", lambda: PaginatedConn())
+        resp = client.get(f"{endpoint}?{filter_qs}&limit={limit}&offset={offset}")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total"] == total_rows
+        assert len(body["data"]) == len(page_rows)
+        assert [row[pk_key] for row in body["data"]] == [row[pk_key] for row in page_rows]
+        assert body["limit"] == limit
+        assert body["offset"] == offset
+        assert body["source"] == "live_postgres"
+
+        assert len(executed) == 2
+        count_sql, count_params = executed[0]
+        data_sql, data_params = executed[1]
+        assert count_sql.startswith("SELECT COUNT(*) AS total FROM ")
+        assert expected_filter_param in count_params
+        assert data_params == [*count_params, limit, offset]
+        # Same WHERE filter applied to both COUNT(*) and data SELECT
+        assert count_sql.split("WHERE", 1)[1] in data_sql
+
+
+def test_paginated_endpoints_demo_fallback_returns_full_filtered_total(monkeypatch):
+    """Verify DEMO_MODE=True fallback returns full filtered count in total, not just page length."""
+    monkeypatch.setattr(config, "API_AUTH_ENABLED", False)
+    monkeypatch.setattr(config, "DEMO_MODE", True)
+    monkeypatch.setattr("scripts.api.get_db", lambda: None)
+
+    # First page: 5 total demo customers, page size 2
+    r1 = client.get("/customers?limit=2&offset=0").json()
+    assert r1["total"] == 5
+    assert len(r1["data"]) == 2
+    assert r1["source"] == "demo_mode_cache"
+
+    # Offset beyond available records: still reports total=5, empty data
+    r2 = client.get("/customers?limit=2&offset=10").json()
+    assert r2["total"] == 5
+    assert r2["data"] == []
+
+    # Filtered demo fallback: Austin matches 1 customer
+    r3 = client.get("/customers?city=Austin&limit=2&offset=0").json()
+    assert r3["total"] == 1
+    assert len(r3["data"]) == 1
+
+
+def test_openapi_exposes_typed_response_models_and_cors_get_only():
+    """Verify main endpoints declare explicit Pydantic response_model schemas and CORS rejects POST."""
+    spec = client.get("/openapi.json").json()
+    typed_routes = [
+        "/customers",
+        "/customer/{customer_id}",
+        "/accounts",
+        "/transactions",
+        "/loans",
+        "/cards",
+        "/customer-360",
+        "/dashboard",
+        "/dashboard-metrics",
+    ]
+    for route in typed_routes:
+        resp_schema = spec["paths"][route]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+        assert "$ref" in resp_schema, f"Route {route} is missing an explicit Pydantic response_model"
+
+    preflight = client.options(
+        "/customers",
+        headers={
+            "Origin": "http://localhost:8000",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    allowed_methods = preflight.headers.get("access-control-allow-methods", "")
+    assert "POST" not in allowed_methods
+    assert "GET" in allowed_methods
+
+    # Strict entity schemas declare required fields (not all-Optional _FlexibleRecord)
+    schemas = spec["components"]["schemas"]
+    assert "customer_id" in schemas["CustomerRecord"]["required"]
+    assert "balance" in schemas["AccountRecord"]["required"]
+    assert "amount" in schemas["TransactionRecord"]["required"]
+    assert "loan_amount" in schemas["LoanRecord"]["required"]
+    assert "card_id" in schemas["CardRecord"]["required"]
+    assert "customer_segment" in schemas["Customer360Record"]["required"]
+
+
+def test_api_schemas_preserve_decimal_precision_without_float_drift(monkeypatch):
+    """Verify Decimal monetary fields preserve exact precision over JSON without float64 rounding."""
+    from decimal import Decimal
+
+    monkeypatch.setattr(config, "API_AUTH_ENABLED", False)
+    monkeypatch.setattr(config, "DEMO_MODE", False)
+
+    exact_balance = Decimal("9007199254740993.01")
+
+    class PrecisionCursor:
+        def execute(self, query, params=None):
+            pass
+
+        def fetchone(self):
+            return {"total": 1}
+
+        def fetchall(self):
+            return [{**_SAMPLE_ROWS_BY_TABLE["accounts"], "balance": exact_balance}]
+
+        def close(self):
+            pass
+
+    class PrecisionConn:
+        def cursor(self):
+            return PrecisionCursor()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("scripts.api.get_db", lambda: PrecisionConn())
+    resp = client.get("/accounts?limit=1&offset=0")
+    assert resp.status_code == 200
+    assert resp.json()["data"][0]["balance"] == "9007199254740993.01"
+
+
 
 
