@@ -7,10 +7,10 @@ and requires an external Apache Airflow installation to execute.
 
 Pipeline Dependency Architecture:
 1. Master / Dimension lookups: Branches, Customers
-2. Dependent Dimensions: Employees (depends on Branches), Accounts (depends on Customers)
+2. Dependent Dimensions: Employees (depends on Branches), Accounts (depends on Customers, Branches)
 3. Transactional & Product Fact Tables:
    - Transactions (depends on Accounts)
-   - Loans (depends on Customers) -> Loan Payments (depends on Loans)
+   - Loans (depends on Customers, Branches) -> Loan Payments (depends on Loans)
    - Cards (depends on Customers, Accounts) -> Card Transactions (depends on Cards)
    - Support Tickets (depends on Customers)
 4. Database Load / Warehouse Ingestion & Completion verification
@@ -133,8 +133,8 @@ if AIRFLOW_AVAILABLE:
         # --- Dependency Graph ---
         start_pipeline >> [process_branches, process_customers]
 
-        # Branch lineage
-        process_branches >> process_employees
+        # Branch lineage (Employees, Accounts, and Loans require curated branches)
+        process_branches >> [process_employees, process_accounts, process_loans]
 
         # Customer lineage
         process_customers >> [process_accounts, process_loans, process_support_tickets]

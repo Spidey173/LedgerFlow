@@ -60,6 +60,7 @@ def test_fault_injection_zero_false_positives_and_exact_per_fault_catch(tmp_path
     run_accounts_pipeline(
         raw_path=str(raw_dir / "accounts.csv"),
         customers_curated_path=str(cur_dir / "customers.csv"),
+        branches_curated_path=str(cur_dir / "branches.csv"),
         curated_path=str(cur_dir / "accounts.csv"),
         bad_path=str(bad_dir / "accounts_bad.csv"),
     )
@@ -73,6 +74,7 @@ def test_fault_injection_zero_false_positives_and_exact_per_fault_catch(tmp_path
     run_loans_pipeline(
         raw_path=str(raw_dir / "loans.csv"),
         customers_curated_path=str(cur_dir / "customers.csv"),
+        branches_curated_path=str(cur_dir / "branches.csv"),
         curated_path=str(cur_dir / "loans.csv"),
         bad_path=str(bad_dir / "loans_bad.csv"),
     )

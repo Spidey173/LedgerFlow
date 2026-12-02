@@ -173,7 +173,7 @@ def run_cloud_glue_etl(bucket_name: str = S3_BUCKET_NAME, raw_prefix: str = "bro
     acc_raw = download_s3_to_memory(s3_client, bucket_name, f"{raw_prefix}/accounts.csv")
     valid_account_ids = set()
     if acc_raw is not None:
-        acc_good, acc_bad = validate_accounts(acc_raw, valid_customer_ids)
+        acc_good, acc_bad = validate_accounts(acc_raw, valid_customer_ids, valid_branch_ids)
         acc_curated = transform_accounts(acc_good)
         valid_account_ids = set(acc_curated["account_id"].astype(int))
 

@@ -1,6 +1,9 @@
 from decimal import Decimal
 import io
+
+import numpy as np
 import pandas as pd
+import pytest
 
 from cloud_aws.flink_transaction_processor import process_transaction_event
 from scripts.process_loan_payments import run_loan_payments_pipeline
@@ -12,7 +15,11 @@ from transformation.employee_transform import transform_employees
 from transformation.loan_payment_transform import transform_loan_payments
 from transformation.loan_transform import transform_loans
 from transformation.transaction_transform import transform_transactions
+from utils.money import parse_decimal_series
+from validation.account_validation import validate_accounts
 from validation.loan_payment_validation import validate_loan_payments
+from validation.loan_validation import validate_loans
+from validation.transaction_validation import validate_transactions
 
 
 def test_loan_reconciliation_float_binary_drift_cases_pass_with_decimal():
@@ -196,3 +203,315 @@ def test_loan_payments_csv_pipeline_preserves_decimal_strings(tmp_path):
     assert summary["curated_records"] == 1
     assert summary["bad_records"] == 1
     assert "0.25,0.10,0.20" in curated_csv.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "raw_value,expected_valid",
+    [
+        ("100", True),
+        ("123.45", True),
+        ("12.3456", True),
+        ("999999999999.99", True),
+        ("9007199254740993.01", True),
+        ("0.10", True),
+        ("0.20", True),
+        ("0.30", True),
+        ("0.00", False),
+        ("-10.00", False),
+        ("abc", False),
+        ("12.3.4", False),
+        ("1,000", False),
+        ("", False),
+        (None, False),
+        (np.nan, False),
+    ],
+)
+def test_validate_transactions_amount_decimal_parametrized(raw_value, expected_valid):
+    """Parametrized Decimal validation for transaction amounts."""
+    df = pd.DataFrame([{
+        "transaction_id": 1,
+        "account_id": 10,
+        "amount": raw_value,
+        "txn_type": "Deposit",
+        "channel": "UPI",
+        "txn_date": "2026-01-01",
+    }])
+    good, bad = validate_transactions(df, valid_account_ids={10})
+    if expected_valid:
+        assert len(good) == 1
+        assert len(bad) == 0
+    else:
+        assert len(good) == 0
+        assert len(bad) == 1
+        assert "Invalid Transaction Amount" in bad.iloc[0]["rejection_reason"]
+        assert bad.iloc[0]["validation_stage"] == "Domain Boundary Check"
+
+
+@pytest.mark.parametrize(
+    "raw_value,expected_valid",
+    [
+        ("0.00", True),
+        ("100", True),
+        ("123.45", True),
+        ("2.675", True),
+        ("999999999999.99", True),
+        ("9007199254740993.99", True),
+        ("0.10", True),
+        ("0.20", True),
+        ("0.30", True),
+        ("-0.01", False),
+        ("abc", False),
+        ("12.3.4", False),
+        ("1,000", False),
+        ("", False),
+        (None, False),
+        (np.nan, False),
+    ],
+)
+def test_validate_accounts_balance_decimal_parametrized(raw_value, expected_valid):
+    """Parametrized Decimal validation for account balances."""
+    df = pd.DataFrame([{
+        "account_id": 1,
+        "customer_id": 1,
+        "branch_id": 1,
+        "account_type": "Savings",
+        "balance": raw_value,
+        "status": "Active",
+    }])
+    good, bad = validate_accounts(df, valid_customer_ids={1}, valid_branch_ids={1})
+    if expected_valid:
+        assert len(good) == 1
+        assert len(bad) == 0
+    else:
+        assert len(good) == 0
+        assert len(bad) == 1
+        assert "Invalid Balance" in bad.iloc[0]["rejection_reason"]
+        assert bad.iloc[0]["validation_stage"] == "Domain Boundary Check"
+
+
+@pytest.mark.parametrize(
+    "raw_value,expected_valid",
+    [
+        ("100", True),
+        ("123.45", True),
+        ("250000.005", True),
+        ("999999999999.99", True),
+        ("9007199254740993.50", True),
+        ("0.10", True),
+        ("0.20", True),
+        ("0.30", True),
+        ("0.00", False),
+        ("-500.00", False),
+        ("abc", False),
+        ("12.3.4", False),
+        ("1,000", False),
+        ("", False),
+        (None, False),
+        (np.nan, False),
+    ],
+)
+def test_validate_loans_amount_decimal_parametrized(raw_value, expected_valid):
+    """Parametrized Decimal validation for loan amounts."""
+    df = pd.DataFrame([{
+        "loan_id": 1,
+        "customer_id": 1,
+        "branch_id": 1,
+        "loan_amount": raw_value,
+        "interest_rate": "5.0",
+        "term_months": 12,
+        "loan_type": "Personal Loan",
+        "status": "Active",
+        "start_date": "2026-01-01",
+    }])
+    good, bad = validate_loans(df, valid_customer_ids={1}, valid_branch_ids={1})
+    if expected_valid:
+        assert len(good) == 1
+        assert len(bad) == 0
+    else:
+        assert len(good) == 0
+        assert len(bad) == 1
+        assert "Invalid Loan Amount" in bad.iloc[0]["rejection_reason"]
+        assert bad.iloc[0]["validation_stage"] == "Domain Boundary Check"
+
+
+def test_decimal_precision_010_plus_020_equals_030_without_float_drift():
+    """Verify precision-sensitive 0.10 + 0.20 == 0.30 using parse_decimal_series without float drift."""
+    assert (0.10 + 0.20) != 0.30  # float64 drift baseline
+    parsed = parse_decimal_series(pd.Series(["0.10", "0.20", "0.30"]))
+    assert parsed.iloc[0] + parsed.iloc[1] == parsed.iloc[2]
+    assert parsed.iloc[2] == Decimal("0.30")
+    assert all(isinstance(v, Decimal) for v in parsed)
+
+
+@pytest.mark.parametrize(
+    "raw_value,expected_valid",
+    [
+        ("0.00", True),
+        ("5000", True),
+        ("123.45", True),
+        ("5000.005", True),
+        ("999999999999.99", True),
+        ("9007199254740993.01", True),
+        ("0.10", True),
+        ("0.20", True),
+        ("0.30", True),
+        ("-0.01", False),
+        ("abc", False),
+        ("12.3.4", False),
+        ("1,000", False),
+        ("", False),
+        (None, False),
+        (np.nan, False),
+    ],
+)
+def test_validate_cards_credit_limit_decimal_parametrized(raw_value, expected_valid):
+    """Parametrized Decimal validation for card credit limits."""
+    from validation.card_validation import validate_cards
+
+    df = pd.DataFrame([{
+        "card_id": 1,
+        "customer_id": 10,
+        "account_id": 100,
+        "card_type": "Credit - Gold",
+        "status": "Active",
+        "issue_date": "2024-01-01",
+        "expiry_date": "2028-01-01",
+        "credit_limit": raw_value,
+    }])
+    good, bad = validate_cards(df, valid_customer_ids={10}, valid_account_ids={100})
+    if expected_valid:
+        assert len(good) == 1
+        assert len(bad) == 0
+    else:
+        assert len(good) == 0
+        assert len(bad) == 1
+        assert "Invalid Credit Limit" in bad.iloc[0]["rejection_reason"]
+
+
+@pytest.mark.parametrize(
+    "raw_value,expected_valid",
+    [
+        ("100", True),
+        ("42.50", True),
+        ("2.675", True),
+        ("999999999999.99", True),
+        ("9007199254740993.01", True),
+        ("0.10", True),
+        ("0.20", True),
+        ("0.30", True),
+        ("0.00", False),
+        ("-5.00", False),
+        ("abc", False),
+        ("12.3.4", False),
+        ("1,000", False),
+        ("", False),
+        (None, False),
+        (np.nan, False),
+    ],
+)
+def test_validate_card_transactions_amount_decimal_parametrized(raw_value, expected_valid):
+    """Parametrized Decimal validation for card transaction amounts."""
+    from validation.card_transaction_validation import validate_card_transactions
+
+    df = pd.DataFrame([{
+        "card_txn_id": 1,
+        "card_id": 10,
+        "amount": raw_value,
+        "merchant_category": "Groceries",
+        "txn_date": "2026-01-01",
+        "is_fraud": 0,
+    }])
+    good, bad = validate_card_transactions(df, valid_card_ids={10})
+    if expected_valid:
+        assert len(good) == 1
+        assert len(bad) == 0
+    else:
+        assert len(good) == 0
+        assert len(bad) == 1
+        assert "Invalid Transaction Amount" in bad.iloc[0]["rejection_reason"]
+
+
+@pytest.mark.parametrize(
+    "raw_value,expected_valid",
+    [
+        ("50000", True),
+        ("75000.50", True),
+        ("75000.005", True),
+        ("999999999999.99", True),
+        ("9007199254740993.01", True),
+        ("0.10", True),
+        ("0.20", True),
+        ("0.30", True),
+        ("0.00", False),
+        ("-100.00", False),
+        ("abc", False),
+        ("12.3.4", False),
+        ("1,000", False),
+        ("", False),
+        (None, False),
+        (np.nan, False),
+    ],
+)
+def test_validate_employees_salary_decimal_parametrized(raw_value, expected_valid):
+    """Parametrized Decimal validation for employee salaries."""
+    from validation.employee_validation import validate_employees
+
+    df = pd.DataFrame([{
+        "employee_id": 1,
+        "branch_id": 10,
+        "role": "Teller",
+        "salary": raw_value,
+        "hire_date": "2024-01-01",
+    }])
+    good, bad = validate_employees(df, valid_branch_ids={10})
+    if expected_valid:
+        assert len(good) == 1
+        assert len(bad) == 0
+    else:
+        assert len(good) == 0
+        assert len(bad) == 1
+        assert "Invalid Salary" in bad.iloc[0]["rejection_reason"]
+
+
+@pytest.mark.parametrize(
+    "raw_value,expected_valid",
+    [
+        ("85000", True),
+        ("85000.25", True),
+        ("85000.125", True),
+        ("999999999999.99", True),
+        ("9007199254740993.01", True),
+        ("0.10", True),
+        ("0.20", True),
+        ("0.30", True),
+        ("0.00", False),
+        ("-1000.00", False),
+        ("abc", False),
+        ("12.3.4", False),
+        ("1,000", False),
+        ("", False),
+        (None, False),
+        (np.nan, False),
+    ],
+)
+def test_validate_customers_annual_income_decimal_parametrized(raw_value, expected_valid):
+    """Parametrized Decimal validation for customer annual income."""
+    from validation.customer_validation import validate_customers
+
+    df = pd.DataFrame([{
+        "customer_id": 1,
+        "email": "user@example.com",
+        "credit_score": 720,
+        "annual_income": raw_value,
+    }])
+    good, bad = validate_customers(df)
+    if expected_valid:
+        assert len(good) == 1
+        assert len(bad) == 0
+    else:
+        assert len(good) == 0
+        assert len(bad) == 1
+        assert "Non-positive Annual Income" in bad.iloc[0]["rejection_reason"]
+
+
+

@@ -2,15 +2,20 @@ import pandas as pd
 from typing import Tuple, Set
 
 from utils.config import VALID_LOAN_TYPES, VALID_LOAN_STATUSES
+from utils.money import ZERO, parse_decimal_series
 from validation.dlq import split_and_annotate_dlq
 
 
-def validate_loans(df_raw: pd.DataFrame, valid_customer_ids: Set[int]) -> Tuple[pd.DataFrame, pd.DataFrame]:
+def validate_loans(
+    df_raw: pd.DataFrame,
+    valid_customer_ids: Set[int],
+    valid_branch_ids: Set[int],
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Validates loans dataframe:
     1. Primary Key: loan_id is not null and unique.
-    2. Referential Integrity: customer_id exists in curated customers.
-    3. Loan Amount: numeric and strictly positive (> 0).
+    2. Referential Integrity: customer_id exists in curated customers and branch_id exists in curated branches.
+    3. Loan Amount: Decimal and strictly positive (> 0).
     4. Interest Rate: numeric, positive, within realistic bounds (1.0% to 50.0%).
     5. Term Months: integer > 0.
     6. Loan Type: belongs to approved bank loan types.
@@ -25,8 +30,15 @@ def validate_loans(df_raw: pd.DataFrame, valid_customer_ids: Set[int]) -> Tuple[
     cust_id_numeric = pd.to_numeric(df_raw["customer_id"], errors="coerce")
     is_orphan_customer = ~cust_id_numeric.isin(valid_customer_ids)
 
-    amount_numeric = pd.to_numeric(df_raw["loan_amount"], errors="coerce")
-    is_invalid_amount = amount_numeric.isna() | (amount_numeric <= 0)
+    branch_id_numeric = (
+        pd.to_numeric(df_raw["branch_id"], errors="coerce")
+        if "branch_id" in df_raw.columns
+        else pd.Series(float("nan"), index=df_raw.index)
+    )
+    is_orphan_branch = ~branch_id_numeric.isin(valid_branch_ids)
+
+    amount_dec = parse_decimal_series(df_raw["loan_amount"])
+    is_invalid_amount = amount_dec.map(lambda d: d is None or d <= ZERO)
 
     rate_numeric = pd.to_numeric(df_raw["interest_rate"], errors="coerce")
     is_invalid_rate = rate_numeric.isna() | (rate_numeric <= 0) | (rate_numeric > 50)
@@ -49,7 +61,12 @@ def validate_loans(df_raw: pd.DataFrame, valid_customer_ids: Set[int]) -> Tuple[
         (is_missing_id, "Schema Integrity", "Missing Loan ID"),
         (is_duplicate_id, "Primary Key Constraint", "Duplicate Loan ID"),
         (is_orphan_customer, "Referential Integrity", lambda i: f"Customer ID {cust_id_numeric.loc[i]} not found in Curated Customers"),
-        (is_invalid_amount, "Domain Boundary Check", lambda i: f"Invalid Loan Amount ({amount_numeric.loc[i]})"),
+        (is_orphan_branch, "Referential Integrity", lambda i: f"Branch ID {branch_id_numeric.loc[i]} not found in Curated Branches"),
+        (
+            is_invalid_amount,
+            "Domain Boundary Check",
+            lambda i: f"Invalid Loan Amount ({amount_dec.loc[i] if amount_dec.loc[i] is not None else df_raw['loan_amount'].loc[i]})",
+        ),
         (is_invalid_rate, "Domain Boundary Check", lambda i: f"Invalid Interest Rate ({rate_numeric.loc[i]})"),
         (is_invalid_term, "Domain Boundary Check", lambda i: f"Invalid Term Months ({term_numeric.loc[i]})"),
         (is_invalid_type, "Domain Boundary Check", lambda i: f"Invalid Loan Type ({loan_type_str.loc[i]})"),

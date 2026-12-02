@@ -109,11 +109,12 @@ def test_validate_accounts_valid():
     df = pd.DataFrame([{
         "account_id": 1001,
         "customer_id": 101,
+        "branch_id": 1,
         "account_type": "Savings",
         "balance": 1500.50,
         "status": "Active"
     }])
-    good, bad = validate_accounts(df, valid_customer_ids={101})
+    good, bad = validate_accounts(df, valid_customer_ids={101}, valid_branch_ids={1})
     assert len(good) == 1
     assert len(bad) == 0
 
@@ -123,11 +124,12 @@ def test_validate_accounts_orphan_customer():
     df = pd.DataFrame([{
         "account_id": 1002,
         "customer_id": 99999,  # Orphan
+        "branch_id": 1,
         "account_type": "Current",
         "balance": 2000.0,
         "status": "Active"
     }])
-    good, bad = validate_accounts(df, valid_customer_ids={101})
+    good, bad = validate_accounts(df, valid_customer_ids={101}, valid_branch_ids={1})
     assert len(good) == 0
     assert len(bad) == 1
     assert "not found in Curated Customers" in bad.iloc[0]["rejection_reason"]
@@ -139,6 +141,7 @@ def test_validate_accounts_negative_balance_and_invalid_type():
         {
             "account_id": 1003,
             "customer_id": 101,
+            "branch_id": 1,
             "account_type": "CryptoWallet",  # Invalid type
             "balance": 500.0,
             "status": "Active"
@@ -146,12 +149,13 @@ def test_validate_accounts_negative_balance_and_invalid_type():
         {
             "account_id": 1004,
             "customer_id": 101,
+            "branch_id": 1,
             "account_type": "Savings",
             "balance": -50.0,  # Negative balance
             "status": "Active"
         }
     ])
-    good, bad = validate_accounts(df, valid_customer_ids={101})
+    good, bad = validate_accounts(df, valid_customer_ids={101}, valid_branch_ids={1})
     assert len(good) == 0
     assert len(bad) == 2
 
@@ -247,6 +251,7 @@ def test_validate_loans_valid():
     df = pd.DataFrame([{
         "loan_id": 201,
         "customer_id": 101,
+        "branch_id": 1,
         "loan_amount": 250000.0,
         "interest_rate": 6.5,
         "term_months": 180,
@@ -254,7 +259,7 @@ def test_validate_loans_valid():
         "status": "Active",
         "start_date": "2024-01-10"
     }])
-    good, bad = validate_loans(df, valid_customer_ids={101})
+    good, bad = validate_loans(df, valid_customer_ids={101}, valid_branch_ids={1})
     assert len(good) == 1
     assert len(bad) == 0
 
@@ -265,6 +270,7 @@ def test_validate_loans_rate_and_term_bounds():
         {
             "loan_id": 202,
             "customer_id": 101,
+            "branch_id": 1,
             "loan_amount": 10000.0,
             "interest_rate": 95.0,  # Exceeds max 50%
             "term_months": 12,
@@ -275,6 +281,7 @@ def test_validate_loans_rate_and_term_bounds():
         {
             "loan_id": 203,
             "customer_id": 101,
+            "branch_id": 1,
             "loan_amount": 10000.0,
             "interest_rate": 8.0,
             "term_months": -5,  # Non-positive term
@@ -283,7 +290,7 @@ def test_validate_loans_rate_and_term_bounds():
             "start_date": "2024-01-10"
         }
     ])
-    good, bad = validate_loans(df, valid_customer_ids={101})
+    good, bad = validate_loans(df, valid_customer_ids={101}, valid_branch_ids={1})
     assert len(good) == 0
     assert len(bad) == 2
 
@@ -554,11 +561,11 @@ def test_validate_branches_duplicate_ids():
 def test_validate_accounts_case_insensitive_types_and_zero_balance():
     """Verify case-insensitive account types and zero balances (valid initial balance) pass."""
     df = pd.DataFrame([
-        {"account_id": 2001, "customer_id": 101, "account_type": "savings", "balance": 0.0, "status": "Active"},
-        {"account_id": 2002, "customer_id": 101, "account_type": "CURRENT", "balance": 100.0, "status": "active"},
-        {"account_id": 2003, "customer_id": 101, "account_type": "Fixed Deposit", "balance": 50000.0, "status": "Dormant"},
+        {"account_id": 2001, "customer_id": 101, "branch_id": 1, "account_type": "savings", "balance": 0.0, "status": "Active"},
+        {"account_id": 2002, "customer_id": 101, "branch_id": 1, "account_type": "CURRENT", "balance": 100.0, "status": "active"},
+        {"account_id": 2003, "customer_id": 101, "branch_id": 1, "account_type": "Fixed Deposit", "balance": 50000.0, "status": "Dormant"},
     ])
-    good, bad = validate_accounts(df, valid_customer_ids={101})
+    good, bad = validate_accounts(df, valid_customer_ids={101}, valid_branch_ids={1})
     assert len(good) == 3
     assert len(bad) == 0
 
@@ -566,11 +573,11 @@ def test_validate_accounts_case_insensitive_types_and_zero_balance():
 def test_validate_accounts_missing_id_and_duplicate_id():
     """Verify missing account_id and duplicate account_id are quarantined."""
     df = pd.DataFrame([
-        {"account_id": "", "customer_id": 101, "account_type": "Savings", "balance": 500.0, "status": "Active"},
-        {"account_id": 3001, "customer_id": 101, "account_type": "Savings", "balance": 500.0, "status": "Active"},
-        {"account_id": 3001, "customer_id": 101, "account_type": "Savings", "balance": 600.0, "status": "Active"},
+        {"account_id": "", "customer_id": 101, "branch_id": 1, "account_type": "Savings", "balance": 500.0, "status": "Active"},
+        {"account_id": 3001, "customer_id": 101, "branch_id": 1, "account_type": "Savings", "balance": 500.0, "status": "Active"},
+        {"account_id": 3001, "customer_id": 101, "branch_id": 1, "account_type": "Savings", "balance": 600.0, "status": "Active"},
     ])
-    good, bad = validate_accounts(df, valid_customer_ids={101})
+    good, bad = validate_accounts(df, valid_customer_ids={101}, valid_branch_ids={1})
     assert len(good) == 0
     assert len(bad) == 3
     assert any("Missing Account ID" in r for r in bad["rejection_reason"])
@@ -667,18 +674,18 @@ def test_validate_transactions_channel_and_type_case_insensitivity_and_bad_date(
 def test_validate_loans_interest_rate_boundaries():
     """Verify loan interest rate boundary conditions (1.0% to 50.0%)."""
     df_valid = pd.DataFrame([
-        {"loan_id": 210, "customer_id": 101, "loan_amount": 50000.0, "interest_rate": 1.0, "term_months": 36, "loan_type": "Personal Loan", "status": "Active", "start_date": "2024-01-01"},
-        {"loan_id": 211, "customer_id": 101, "loan_amount": 50000.0, "interest_rate": 50.0, "term_months": 36, "loan_type": "Personal Loan", "status": "Active", "start_date": "2024-01-01"},
+        {"loan_id": 210, "customer_id": 101, "branch_id": 1, "loan_amount": 50000.0, "interest_rate": 1.0, "term_months": 36, "loan_type": "Personal Loan", "status": "Active", "start_date": "2024-01-01"},
+        {"loan_id": 211, "customer_id": 101, "branch_id": 1, "loan_amount": 50000.0, "interest_rate": 50.0, "term_months": 36, "loan_type": "Personal Loan", "status": "Active", "start_date": "2024-01-01"},
     ])
-    good_v, bad_v = validate_loans(df_valid, valid_customer_ids={101})
+    good_v, bad_v = validate_loans(df_valid, valid_customer_ids={101}, valid_branch_ids={1})
     assert len(good_v) == 2
     assert len(bad_v) == 0
 
     df_invalid = pd.DataFrame([
-        {"loan_id": 212, "customer_id": 101, "loan_amount": 50000.0, "interest_rate": 0.0, "term_months": 36, "loan_type": "Personal Loan", "status": "Active", "start_date": "2024-01-01"},
-        {"loan_id": 213, "customer_id": 101, "loan_amount": 50000.0, "interest_rate": 50.1, "term_months": 36, "loan_type": "Personal Loan", "status": "Active", "start_date": "2024-01-01"},
+        {"loan_id": 212, "customer_id": 101, "branch_id": 1, "loan_amount": 50000.0, "interest_rate": 0.0, "term_months": 36, "loan_type": "Personal Loan", "status": "Active", "start_date": "2024-01-01"},
+        {"loan_id": 213, "customer_id": 101, "branch_id": 1, "loan_amount": 50000.0, "interest_rate": 50.1, "term_months": 36, "loan_type": "Personal Loan", "status": "Active", "start_date": "2024-01-01"},
     ])
-    good_inv, bad_inv = validate_loans(df_invalid, valid_customer_ids={101})
+    good_inv, bad_inv = validate_loans(df_invalid, valid_customer_ids={101}, valid_branch_ids={1})
     assert len(good_inv) == 0
     assert len(bad_inv) == 2
     assert all("Invalid Interest Rate" in r for r in bad_inv["rejection_reason"])
@@ -687,11 +694,11 @@ def test_validate_loans_interest_rate_boundaries():
 def test_validate_loans_zero_term_and_invalid_status():
     """Verify zero term months, zero loan amount, and unapproved status are rejected."""
     df = pd.DataFrame([
-        {"loan_id": 214, "customer_id": 101, "loan_amount": 0.0, "interest_rate": 8.0, "term_months": 24, "loan_type": "Auto Loan", "status": "Active", "start_date": "2024-01-01"},
-        {"loan_id": 215, "customer_id": 101, "loan_amount": 15000.0, "interest_rate": 8.0, "term_months": 0, "loan_type": "Auto Loan", "status": "Active", "start_date": "2024-01-01"},
-        {"loan_id": 216, "customer_id": 101, "loan_amount": 15000.0, "interest_rate": 8.0, "term_months": 24, "loan_type": "Auto Loan", "status": "Under Review", "start_date": "2024-01-01"},
+        {"loan_id": 214, "customer_id": 101, "branch_id": 1, "loan_amount": 0.0, "interest_rate": 8.0, "term_months": 24, "loan_type": "Auto Loan", "status": "Active", "start_date": "2024-01-01"},
+        {"loan_id": 215, "customer_id": 101, "branch_id": 1, "loan_amount": 15000.0, "interest_rate": 8.0, "term_months": 0, "loan_type": "Auto Loan", "status": "Active", "start_date": "2024-01-01"},
+        {"loan_id": 216, "customer_id": 101, "branch_id": 1, "loan_amount": 15000.0, "interest_rate": 8.0, "term_months": 24, "loan_type": "Auto Loan", "status": "Under Review", "start_date": "2024-01-01"},
     ])
-    good, bad = validate_loans(df, valid_customer_ids={101})
+    good, bad = validate_loans(df, valid_customer_ids={101}, valid_branch_ids={1})
     assert len(good) == 0
     assert len(bad) == 3
     assert any("Invalid Loan Amount" in r for r in bad["rejection_reason"])
@@ -971,4 +978,160 @@ def test_validate_support_tickets_satisfaction_score_boundaries():
     assert any("Invalid Satisfaction Score" in r for r in bad_inv["rejection_reason"])
     assert any("Missing Issue Type" in r for r in bad_inv["rejection_reason"])
     assert any("Duplicate Ticket ID" in r for r in bad_inv["rejection_reason"])
+
+
+# ==========================================
+# 21. Branch Referential Integrity Tests (Accounts & Loans)
+# ==========================================
+def test_validate_accounts_branch_referential_integrity():
+    """Verify accounts enforce branch_id referential integrity, including null/invalid/missing values."""
+    df = pd.DataFrame([
+        {"account_id": 4001, "customer_id": 101, "branch_id": 10, "account_type": "Savings", "balance": "500.00", "status": "Active"},
+        {"account_id": 4002, "customer_id": 101, "branch_id": 999, "account_type": "Savings", "balance": "500.00", "status": "Active"},
+        {"account_id": 4003, "customer_id": 101, "branch_id": None, "account_type": "Savings", "balance": "500.00", "status": "Active"},
+        {"account_id": 4004, "customer_id": 101, "branch_id": "invalid", "account_type": "Savings", "balance": "500.00", "status": "Active"},
+    ])
+    good, bad = validate_accounts(df, valid_customer_ids={101}, valid_branch_ids={10})
+    assert len(good) == 1
+    assert good.iloc[0]["account_id"] == 4001
+    assert len(bad) == 3
+    assert all(bad["validation_stage"] == "Referential Integrity")
+    assert all("not found in Curated Branches" in r for r in bad["rejection_reason"])
+
+
+def test_validate_loans_branch_referential_integrity():
+    """Verify loans enforce branch_id referential integrity, including null/invalid/missing values."""
+    df = pd.DataFrame([
+        {"loan_id": 5001, "customer_id": 101, "branch_id": 10, "loan_amount": "15000.00", "interest_rate": "7.5", "term_months": 36, "loan_type": "Auto Loan", "status": "Active", "start_date": "2024-01-10"},
+        {"loan_id": 5002, "customer_id": 101, "branch_id": 999, "loan_amount": "15000.00", "interest_rate": "7.5", "term_months": 36, "loan_type": "Auto Loan", "status": "Active", "start_date": "2024-01-10"},
+        {"loan_id": 5003, "customer_id": 101, "branch_id": None, "loan_amount": "15000.00", "interest_rate": "7.5", "term_months": 36, "loan_type": "Auto Loan", "status": "Active", "start_date": "2024-01-10"},
+        {"loan_id": 5004, "customer_id": 101, "branch_id": "bad", "loan_amount": "15000.00", "interest_rate": "7.5", "term_months": 36, "loan_type": "Auto Loan", "status": "Active", "start_date": "2024-01-10"},
+    ])
+    good, bad = validate_loans(df, valid_customer_ids={101}, valid_branch_ids={10})
+    assert len(good) == 1
+    assert good.iloc[0]["loan_id"] == 5001
+    assert len(bad) == 3
+    assert all(bad["validation_stage"] == "Referential Integrity")
+    assert all("not found in Curated Branches" in r for r in bad["rejection_reason"])
+
+
+def test_accounts_and_loans_pipelines_require_curated_branches(tmp_path):
+    """Verify missing branches.csv stops accounts and loans ETL before writing curated output."""
+    import pytest
+    from scripts.process_accounts import run_accounts_pipeline
+    from scripts.process_loans import run_loans_pipeline
+
+    customers_cur = tmp_path / "customers.csv"
+    customers_cur.write_text("customer_id\n101\n", encoding="utf-8")
+    missing_branches = tmp_path / "branches.csv"
+
+    acc_raw = tmp_path / "accounts_raw.csv"
+    acc_raw.write_text("account_id,customer_id,branch_id,account_type,balance,open_date,status\n1,101,1,Savings,100.00,2024-01-01,Active\n", encoding="utf-8")
+    acc_cur = tmp_path / "accounts_curated.csv"
+    acc_bad = tmp_path / "accounts_bad.csv"
+
+    with pytest.raises(FileNotFoundError, match="Please run process_branches.py first!"):
+        run_accounts_pipeline(
+            raw_path=str(acc_raw),
+            customers_curated_path=str(customers_cur),
+            branches_curated_path=str(missing_branches),
+            curated_path=str(acc_cur),
+            bad_path=str(acc_bad),
+        )
+    assert not acc_cur.exists()
+
+    loan_raw = tmp_path / "loans_raw.csv"
+    loan_raw.write_text("loan_id,customer_id,branch_id,loan_type,loan_amount,interest_rate,term_months,start_date,status\n1,101,1,Auto Loan,5000.00,7.5,24,2024-01-01,Active\n", encoding="utf-8")
+    loan_cur = tmp_path / "loans_curated.csv"
+    loan_bad = tmp_path / "loans_bad.csv"
+
+    with pytest.raises(FileNotFoundError, match="Please run process_branches.py first!"):
+        run_loans_pipeline(
+            raw_path=str(loan_raw),
+            customers_curated_path=str(customers_cur),
+            branches_curated_path=str(missing_branches),
+            curated_path=str(loan_cur),
+            bad_path=str(loan_bad),
+        )
+    assert not loan_cur.exists()
+
+
+def test_e2e_branches_accounts_loans_etl_quarantines_orphan_branch(tmp_path):
+    """End-to-end branches -> customers -> accounts -> loans ETL quarantines orphan branch_id."""
+    from scripts.process_accounts import run_accounts_pipeline
+    from scripts.process_branches import run_branches_pipeline
+    from scripts.process_customers import run_customers_pipeline
+    from scripts.process_loans import run_loans_pipeline
+
+    raw = tmp_path / "raw"
+    cur = tmp_path / "curated"
+    bad = tmp_path / "bad"
+    raw.mkdir()
+
+    (raw / "branches.csv").write_text(
+        "branch_id,branch_name,city,state,opened_date,ifsc_code\n"
+        "10,Main Branch,Austin,TX,2020-01-01,BNK000010\n",
+        encoding="utf-8",
+    )
+    (raw / "customers.csv").write_text(
+        "customer_id,name,gender,date_of_birth,city,state,phone,email,occupation,annual_income,join_date,credit_score\n"
+        "101,Jane Doe,Female,1990-01-01,Austin,TX,5550101,jane@example.com,Engineer,85000.00,2021-01-01,750\n",
+        encoding="utf-8",
+    )
+    (raw / "accounts.csv").write_text(
+        "account_id,customer_id,branch_id,account_type,balance,open_date,status\n"
+        "1001,101,10,Savings,1500.50,2022-01-01,Active\n"
+        "1002,101,999,Savings,2500.00,2022-01-01,Active\n",
+        encoding="utf-8",
+    )
+    (raw / "loans.csv").write_text(
+        "loan_id,customer_id,branch_id,loan_type,loan_amount,interest_rate,term_months,start_date,status\n"
+        "2001,101,10,Home Loan,100000.00,6.5,180,2023-01-01,Active\n"
+        "2002,101,888,Auto Loan,20000.00,7.0,60,2023-01-01,Active\n",
+        encoding="utf-8",
+    )
+
+    run_branches_pipeline(
+        raw_path=str(raw / "branches.csv"),
+        curated_path=str(cur / "branches.csv"),
+        bad_path=str(bad / "branches_bad.csv"),
+    )
+    run_customers_pipeline(
+        raw_path=str(raw / "customers.csv"),
+        curated_path=str(cur / "customers.csv"),
+        bad_path=str(bad / "customers_bad.csv"),
+    )
+    acc_summary = run_accounts_pipeline(
+        raw_path=str(raw / "accounts.csv"),
+        customers_curated_path=str(cur / "customers.csv"),
+        branches_curated_path=str(cur / "branches.csv"),
+        curated_path=str(cur / "accounts.csv"),
+        bad_path=str(bad / "accounts_bad.csv"),
+    )
+    loan_summary = run_loans_pipeline(
+        raw_path=str(raw / "loans.csv"),
+        customers_curated_path=str(cur / "customers.csv"),
+        branches_curated_path=str(cur / "branches.csv"),
+        curated_path=str(cur / "loans.csv"),
+        bad_path=str(bad / "loans_bad.csv"),
+    )
+
+    assert acc_summary["curated_records"] == 1
+    assert acc_summary["bad_records"] == 1
+    assert loan_summary["curated_records"] == 1
+    assert loan_summary["bad_records"] == 1
+
+    acc_cur_df = pd.read_csv(cur / "accounts.csv")
+    acc_bad_df = pd.read_csv(bad / "accounts_bad.csv")
+    assert list(acc_cur_df["account_id"]) == [1001]
+    assert list(acc_bad_df["account_id"]) == [1002]
+    assert "not found in Curated Branches" in acc_bad_df.iloc[0]["rejection_reason"]
+
+    loan_cur_df = pd.read_csv(cur / "loans.csv")
+    loan_bad_df = pd.read_csv(bad / "loans_bad.csv")
+    assert list(loan_cur_df["loan_id"]) == [2001]
+    assert list(loan_bad_df["loan_id"]) == [2002]
+    assert "not found in Curated Branches" in loan_bad_df.iloc[0]["rejection_reason"]
+
+
 
