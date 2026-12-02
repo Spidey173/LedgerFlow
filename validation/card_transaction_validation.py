@@ -1,6 +1,7 @@
 import pandas as pd
 from typing import Tuple, Set
 
+from utils.money import ZERO, parse_decimal_series
 from validation.dlq import split_and_annotate_dlq
 
 
@@ -9,7 +10,7 @@ def validate_card_transactions(df_raw: pd.DataFrame, valid_card_ids: Set[int]) -
     Validates card_transactions dataframe:
     1. Primary Key: card_txn_id is not null and unique.
     2. Referential Integrity: card_id exists in curated cards.
-    3. Amount: numeric and strictly positive (> 0).
+    3. Amount: Decimal and strictly positive (> 0).
     4. Merchant Category: non-empty string.
     5. Date: valid parseable date.
     6. Fraud Flag: binary (0 or 1).
@@ -22,8 +23,8 @@ def validate_card_transactions(df_raw: pd.DataFrame, valid_card_ids: Set[int]) -
     card_id_numeric = pd.to_numeric(df_raw["card_id"], errors="coerce")
     is_orphan_card = ~card_id_numeric.isin(valid_card_ids)
 
-    amount_numeric = pd.to_numeric(df_raw["amount"], errors="coerce")
-    is_invalid_amount = amount_numeric.isna() | (amount_numeric <= 0)
+    amount_dec = parse_decimal_series(df_raw["amount"])
+    is_invalid_amount = amount_dec.map(lambda d: d is None or d <= ZERO)
 
     is_invalid_merchant = df_raw["merchant_category"].isna() | (df_raw["merchant_category"].astype(str).str.strip() == "")
 
@@ -37,7 +38,11 @@ def validate_card_transactions(df_raw: pd.DataFrame, valid_card_ids: Set[int]) -
         (is_missing_id, "Schema Integrity", "Missing Card Txn ID"),
         (is_duplicate_id, "Primary Key Constraint", "Duplicate Card Txn ID"),
         (is_orphan_card, "Referential Integrity", lambda i: f"Card ID {card_id_numeric.loc[i]} not found in Curated Cards"),
-        (is_invalid_amount, "Domain Boundary Check", lambda i: f"Invalid Transaction Amount ({amount_numeric.loc[i]})"),
+        (
+            is_invalid_amount,
+            "Domain Boundary Check",
+            lambda i: f"Invalid Transaction Amount ({amount_dec.loc[i] if amount_dec.loc[i] is not None else df_raw['amount'].loc[i]})",
+        ),
         (is_invalid_merchant, "Domain Boundary Check", "Missing Merchant Category"),
         (is_invalid_date, "Format Validation", lambda i: f"Invalid Txn Date ({df_raw['txn_date'].loc[i]})"),
         (is_invalid_fraud, "Domain Boundary Check", lambda i: f"Invalid Fraud Flag ({df_raw['is_fraud'].loc[i]})"),

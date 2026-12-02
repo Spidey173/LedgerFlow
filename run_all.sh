@@ -25,16 +25,23 @@ echo -e "${BOLD}${BLUE}=========================================================
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${PROJECT_ROOT}"
 
-# Auto-detect Python executable (prefer local venv if available)
-if [ -f "./venv/bin/python" ]; then
+# Auto-detect Python executable (prefer local .venv/venv on macOS/Linux or Windows Git Bash)
+if [ -f "./.venv/bin/python" ]; then
+    PYTHON_BIN="./.venv/bin/python"
+elif [ -f "./.venv/Scripts/python.exe" ]; then
+    PYTHON_BIN="./.venv/Scripts/python.exe"
+elif [ -f "./venv/bin/python" ]; then
     PYTHON_BIN="./venv/bin/python"
-    PYTEST_BIN="./venv/bin/pytest"
-    UVICORN_BIN="./venv/bin/uvicorn"
-else
+elif [ -f "./venv/Scripts/python.exe" ]; then
+    PYTHON_BIN="./venv/Scripts/python.exe"
+elif command -v python3 >/dev/null 2>&1; then
     PYTHON_BIN="python3"
-    PYTEST_BIN="pytest"
-    UVICORN_BIN="uvicorn"
+else
+    PYTHON_BIN="python"
 fi
+PYTEST_BIN="${PYTHON_BIN} -m pytest"
+UVICORN_BIN="${PYTHON_BIN} -m uvicorn"
+API_PORT="${API_PORT:-8000}"
 
 # Optional arguments
 RUN_API=false
@@ -104,9 +111,9 @@ if [ "${RUN_AWS}" = true ]; then
     echo -e "\n${BOLD}${GREEN}====================================================================${RESET}"
     echo -e "${BOLD}${GREEN}   AWS S3 REFERENCE PIPELINE COMPLETED SUCCESSFULLY!                ${RESET}"
     echo -e "${BOLD}${GREEN}====================================================================${RESET}"
-    echo -e "• S3 Data Lake (Bronze):  ${GREEN}s3://${S3_BUCKET_NAME:-ledgerflow-banking-511492912610}/bronze/raw/${RESET}"
-    echo -e "• S3 Curated (Silver)  :  ${GREEN}s3://${S3_BUCKET_NAME:-ledgerflow-banking-511492912610}/silver/curated/${RESET}"
-    echo -e "• S3 Quarantined (DLQ) :  ${YELLOW}s3://${S3_BUCKET_NAME:-ledgerflow-banking-511492912610}/quarantine/${RESET}"
+    echo -e "• S3 Data Lake (Bronze):  ${GREEN}s3://${S3_BUCKET_NAME:-ledgerflow-banking-example}/bronze/raw/${RESET}"
+    echo -e "• S3 Curated (Silver)  :  ${GREEN}s3://${S3_BUCKET_NAME:-ledgerflow-banking-example}/silver/curated/${RESET}"
+    echo -e "• S3 Quarantined (DLQ) :  ${YELLOW}s3://${S3_BUCKET_NAME:-ledgerflow-banking-example}/quarantine/${RESET}"
     echo -e "• Batch Simulation     :  ${GREEN}Local pandas/boto3 S3 ETL reference${RESET}"
     echo -e "• Stream Simulation    :  ${GREEN}Local Python stream simulation${RESET}"
     exit 0
@@ -152,7 +159,7 @@ else
     echo -e "${YELLOW}ℹ PostgreSQL database offline or credentials unconfigured.${RESET}"
     echo -e "${YELLOW}  Curated CSVs and DLQ are ready in 'data/curated' and 'data/bad_records'.${RESET}"
     echo -e "${YELLOW}  To launch local PostgreSQL with Docker:${RESET}"
-    echo -e "    ${BOLD}docker-compose up -d postgres${RESET}"
+    echo -e "    ${BOLD}docker compose up -d postgres${RESET}"
 fi
 
 # Step 4: Summary & API Launch
@@ -168,10 +175,10 @@ echo -e "• Logs:        ${BLUE}logs/pipeline_*.log${RESET}"
 
 if [ "${RUN_API}" = true ]; then
     echo -e "\n${BOLD}${CYAN}Starting FastAPI live REST service...${RESET}"
-    ${UVICORN_BIN} scripts.api:app --host 0.0.0.0 --port 8000
+    ${UVICORN_BIN} scripts.api:app --host 0.0.0.0 --port "${API_PORT}"
 else
     echo -e "\n${BOLD}Next Steps:${RESET}"
-    echo -e "  1. Start REST API:         ${CYAN}uvicorn scripts.api:app --host 0.0.0.0 --port 8000${RESET}"
-    echo -e "  2. Or full Docker stack:   ${CYAN}docker-compose up --build -d${RESET}"
-    echo -e "  3. Swagger Docs:           ${CYAN}http://localhost:8000/docs${RESET}\n"
+    echo -e "  1. Start REST API:         ${CYAN}uvicorn scripts.api:app --host 0.0.0.0 --port ${API_PORT}${RESET}"
+    echo -e "  2. Or full Docker stack:   ${CYAN}docker compose up --build -d${RESET}"
+    echo -e "  3. Swagger Docs:           ${CYAN}http://localhost:${API_PORT}/docs${RESET}\n"
 fi

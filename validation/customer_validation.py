@@ -2,6 +2,7 @@ import pandas as pd
 from typing import Tuple
 
 from utils.config import EMAIL_REGEX, CREDIT_SCORE_MIN, CREDIT_SCORE_MAX
+from utils.money import ZERO, parse_decimal_series
 from validation.dlq import split_and_annotate_dlq
 
 
@@ -11,7 +12,7 @@ def validate_customers(df_raw: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame
     - customer_id is not null and unique
     - email is valid
     - credit_score between 300 and 850
-    - annual_income is positive (> 0)
+    - annual_income is Decimal and positive (> 0)
 
     Returns: (good_df, bad_df with rejection_reason)
     """
@@ -22,8 +23,8 @@ def validate_customers(df_raw: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame
     )
     credit_numeric = pd.to_numeric(df_raw["credit_score"], errors="coerce")
     is_invalid_credit = credit_numeric.isna() | (credit_numeric < CREDIT_SCORE_MIN) | (credit_numeric > CREDIT_SCORE_MAX)
-    income_numeric = pd.to_numeric(df_raw["annual_income"], errors="coerce")
-    is_invalid_income = income_numeric.isna() | (income_numeric <= 0)
+    income_dec = parse_decimal_series(df_raw["annual_income"])
+    is_invalid_income = income_dec.map(lambda d: d is None or d <= ZERO)
 
     rules = [
         (is_missing_id, "Schema Integrity", "Missing Customer ID"),

@@ -2,6 +2,7 @@ import pandas as pd
 from typing import Tuple, Set
 
 from utils.config import VALID_CARD_TYPES, VALID_CARD_STATUSES
+from utils.money import ZERO, parse_decimal_series
 from validation.dlq import split_and_annotate_dlq
 
 
@@ -17,7 +18,7 @@ def validate_cards(
     3. Card Type: belongs to approved bank card types.
     4. Status: belongs to approved card statuses (Active, Blocked, Expired).
     5. Dates: issue_date and expiry_date are parseable dates; expiry_date >= issue_date.
-    6. Credit Limit: numeric and >= 0.
+    6. Credit Limit: Decimal and >= 0.
 
     Returns: (good_df, bad_df with rejection_reason, validation_stage, pipeline_name, processed_at)
     """
@@ -43,8 +44,8 @@ def validate_cards(
     is_invalid_dates = issue_date_parsed.isna() | expiry_date_parsed.isna()
     is_expiry_before_issue = (~is_invalid_dates) & (expiry_date_parsed < issue_date_parsed)
 
-    limit_numeric = pd.to_numeric(df_raw["credit_limit"], errors="coerce")
-    is_invalid_limit = limit_numeric.isna() | (limit_numeric < 0)
+    limit_dec = parse_decimal_series(df_raw["credit_limit"])
+    is_invalid_limit = limit_dec.map(lambda d: d is None or d < ZERO)
 
     rules = [
         (is_missing_id, "Schema Integrity", "Missing Card ID"),
@@ -55,6 +56,10 @@ def validate_cards(
         (is_invalid_status, "Domain Boundary Check", lambda i: f"Invalid Card Status ({status_str.loc[i]})"),
         (is_invalid_dates, "Format Validation", "Invalid date format in issue_date or expiry_date"),
         (is_expiry_before_issue, "Chronological Logic", lambda i: f"Expiry date ({expiry_date_parsed.loc[i]}) before issue date ({issue_date_parsed.loc[i]})"),
-        (is_invalid_limit, "Domain Boundary Check", lambda i: f"Invalid Credit Limit ({limit_numeric.loc[i]})"),
+        (
+            is_invalid_limit,
+            "Domain Boundary Check",
+            lambda i: f"Invalid Credit Limit ({limit_dec.loc[i] if limit_dec.loc[i] is not None else df_raw['credit_limit'].loc[i]})",
+        ),
     ]
     return split_and_annotate_dlq(df_raw, rules, "process_cards")

@@ -1,4 +1,5 @@
 import os
+import tempfile
 from dotenv import load_dotenv
 
 # Load environment variables from .env file if present
@@ -13,7 +14,7 @@ BAD_RECORDS_DIR = os.path.join(DATA_DIR, "bad_records")
 
 # In serverless environments (e.g. Vercel, AWS Lambda), the deployment root is read-only
 if os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
-    LOGS_DIR = os.getenv("LOGS_DIR", "/tmp/logs")
+    LOGS_DIR = os.getenv("LOGS_DIR", os.path.join(tempfile.gettempdir(), "logs"))
 else:
     LOGS_DIR = os.getenv("LOGS_DIR", os.path.join(BASE_DIR, "logs"))
 
@@ -22,7 +23,7 @@ else:
 AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
 AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
 AWS_DEFAULT_REGION = os.getenv("AWS_DEFAULT_REGION", "ap-south-1")
-S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME", "ledgerflow-banking-511492912610")
+S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME", "ledgerflow-banking-example")
 
 # Database Configuration
 DATABASE_URL = os.getenv("DATABASE_URL")
