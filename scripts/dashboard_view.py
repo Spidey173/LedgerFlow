@@ -7,6 +7,28 @@ and data explorer with zero hardcoded counts.
 """
 
 
+def map_dashboard_metrics(payload: dict) -> dict:
+    """Validate and map the aggregate-only /dashboard-metrics payload for the dashboard UI."""
+    aggs = payload["aggregates"]
+    return {
+        "active_schema": payload["active_schema"],
+        "kpis": payload["kpis"],
+        "table_counts": payload["table_counts"],
+        "customer_segments": payload["customer_segments"],
+        "channel_breakdown": payload["channel_breakdown"],
+        "pipeline_run": payload["pipeline_run"],
+        "pipeline_runs": payload["pipeline_runs"],
+        "tabs": {
+            "accounts_by_type": aggs["accounts_by_type"],
+            "loans_by_type": aggs["loans_by_type"],
+            "channels": payload["channel_breakdown"],
+            "segments": payload["customer_segments"],
+            "fraud_by_category": aggs["fraud_by_category"],
+            "branches_by_state": aggs["branches_by_state"],
+        },
+    }
+
+
 def render_dashboard_html() -> str:
     return """<!DOCTYPE html>
 <html lang="en">
@@ -600,23 +622,22 @@ def render_dashboard_html() -> str:
 
         <section class="table-section">
             <div class="table-toolbar">
-                <div class="table-title">Live Warehouse Data Explorer</div>
+                <div class="table-title">Live Warehouse Aggregate Summary</div>
                 <div class="toolbar-controls">
-                    <input type="text" id="explorerSearch" class="search-input" placeholder="Filter visible rows...">
+                    <input type="text" id="explorerSearch" class="search-input" placeholder="Filter aggregate rows...">
                     <div class="tab-buttons">
-                        <button class="tab-btn active" data-tab="customers">Customers</button>
-                        <button class="tab-btn" data-tab="accounts">Accounts</button>
-                        <button class="tab-btn" data-tab="transactions">Transactions</button>
-                        <button class="tab-btn" data-tab="c360">Customer 360</button>
-                        <button class="tab-btn" data-tab="loans">Loans</button>
-                        <button class="tab-btn" data-tab="fraud">Fraud Alerts</button>
-                        <button class="tab-btn" data-tab="branches">Branches</button>
+                        <button class="tab-btn active" data-tab="accounts_by_type">Account Types</button>
+                        <button class="tab-btn" data-tab="loans_by_type">Loan Portfolio</button>
+                        <button class="tab-btn" data-tab="channels">Channels</button>
+                        <button class="tab-btn" data-tab="segments">Risk Tiers</button>
+                        <button class="tab-btn" data-tab="fraud_by_category">Fraud Categories</button>
+                        <button class="tab-btn" data-tab="branches_by_state">Branch States</button>
                     </div>
                 </div>
             </div>
             <div class="table-wrapper">
                 <table id="dataTable">
-                    <tbody><tr><td>Loading live warehouse records...</td></tr></tbody>
+                    <tbody><tr><td>Loading live warehouse aggregates...</td></tr></tbody>
                 </table>
             </div>
         </section>
@@ -762,8 +783,8 @@ def render_dashboard_html() -> str:
             }
         });
 
-        let liveSamples = { customers: [], accounts: [], transactions: [], c360: [], loans: [], fraud: [], branches: [] };
-        let activeTab = 'customers';
+        let liveAggregates = { accounts_by_type: [], loans_by_type: [], channels: [], segments: [], fraud_by_category: [], branches_by_state: [] };
+        let activeTab = 'accounts_by_type';
 
         function escapeHtml(val) {
             return String(val ?? '')
@@ -784,41 +805,36 @@ def render_dashboard_html() -> str:
         function renderExplorerTable(name) {
             const table = document.getElementById('dataTable');
             const filterText = (document.getElementById('explorerSearch').value || '').trim().toLowerCase();
-            const rawRows = liveSamples[name] || [];
+            const rawRows = liveAggregates[name] || [];
             const schemas = {
-                customers: {
-                    headers: ['Cust ID', 'Name', 'City', 'State', 'Occupation', 'Income', 'Credit Score'],
-                    map: r => [r.customer_id, r.name, r.city, r.state, r.occupation, formatCurrencyCompact(r.annual_income), r.credit_score],
+                accounts_by_type: {
+                    headers: ['Account Type', 'Account Count', 'Total Balance'],
+                    map: r => [r.account_type, formatInt(r.account_count), formatCurrencyCompact(r.total_balance)],
+                    badgeCols: [0]
+                },
+                loans_by_type: {
+                    headers: ['Loan Type', 'Status', 'Loan Count', 'Total Principal', 'Avg Rate (%)'],
+                    map: r => [r.loan_type, r.status, formatInt(r.loan_count), formatCurrencyCompact(r.total_principal), r.avg_rate],
+                    badgeCols: [1]
+                },
+                channels: {
+                    headers: ['Channel', 'Transaction Count', 'Total Volume'],
+                    map: r => [r.channel, formatInt(r.count), formatCurrencyCompact(r.volume)],
+                    badgeCols: [0]
+                },
+                segments: {
+                    headers: ['Customer Risk Tier', 'Customer Count'],
+                    map: r => [r.customer_segment, formatInt(r.count)],
+                    badgeCols: [0]
+                },
+                fraud_by_category: {
+                    headers: ['Merchant Category', 'Flagged Count', 'Flagged Volume'],
+                    map: r => [r.merchant_category, formatInt(r.fraud_count), formatCurrencyCompact(r.fraud_volume)],
                     badgeCols: []
                 },
-                accounts: {
-                    headers: ['Account ID', 'Customer ID', 'Branch ID', 'Account Type', 'Balance', 'Open Date', 'Status'],
-                    map: r => [r.account_id, r.customer_id, r.branch_id, r.account_type, formatCurrencyCompact(r.balance), r.open_date, r.status],
-                    badgeCols: [6]
-                },
-                transactions: {
-                    headers: ['Txn ID', 'Account ID', 'Date', 'Type', 'Amount', 'Channel', 'Merchant Category'],
-                    map: r => [r.transaction_id, r.account_id, r.txn_date, r.txn_type, formatCurrencyCompact(r.amount), r.channel, r.merchant_category],
-                    badgeCols: [3]
-                },
-                c360: {
-                    headers: ['Customer', 'Accounts', 'Total Balance', 'Loans', 'Cards', 'Lifetime Txns', 'Risk Tier'],
-                    map: r => [r.name, r.total_accounts, formatCurrencyCompact(r.total_deposit_balance), r.total_loans, r.total_cards, formatInt(r.lifetime_transactions), r.customer_segment],
-                    badgeCols: [6]
-                },
-                loans: {
-                    headers: ['Loan ID', 'Customer ID', 'Loan Type', 'Amount', 'Rate (%)', 'Term (mo)', 'Status'],
-                    map: r => [r.loan_id, r.customer_id, r.loan_type, formatCurrencyCompact(r.loan_amount), r.interest_rate, r.term_months, r.status],
-                    badgeCols: [6]
-                },
-                fraud: {
-                    headers: ['Card Txn ID', 'Card ID', 'Date', 'Merchant Category', 'Amount', 'Flag'],
-                    map: r => [r.card_txn_id, r.card_id, r.txn_date, r.merchant_category, formatCurrencyCompact(r.amount), 'Fraud Flagged'],
-                    badgeCols: [5]
-                },
-                branches: {
-                    headers: ['Branch ID', 'Branch Name', 'City', 'State', 'Opened Date', 'IFSC Code'],
-                    map: r => [r.branch_id, r.branch_name, r.city, r.state, r.opened_date, r.ifsc_code],
+                branches_by_state: {
+                    headers: ['State', 'Branch Count'],
+                    map: r => [r.state, formatInt(r.branch_count)],
                     badgeCols: []
                 }
             };
@@ -829,7 +845,7 @@ def render_dashboard_html() -> str:
                 : mapped;
             let html = '<thead><tr>' + spec.headers.map(h => `<th>${escapeHtml(h)}</th>`).join('') + '</tr></thead><tbody>';
             if (!filtered.length) {
-                html += `<tr><td colspan="${spec.headers.length}">No live records available for ${escapeHtml(name)}.</td></tr>`;
+                html += `<tr><td colspan="${spec.headers.length}">No live aggregates available for ${escapeHtml(name)}.</td></tr>`;
             } else {
                 filtered.forEach(cols => {
                     html += '<tr>' + cols.map((c, idx) => `<td>${spec.badgeCols.includes(idx) ? renderBadge(c) : escapeHtml(c)}</td>`).join('') + '</tr>';
@@ -883,7 +899,7 @@ def render_dashboard_html() -> str:
                 footer.textContent = 'Warehouse unavailable';
                 setChartEmptyOverlays(true);
                 document.querySelectorAll('.kpi-number').forEach(el => { el.textContent = '—'; });
-                liveSamples = { customers: [], accounts: [], transactions: [], c360: [], loans: [], fraud: [], branches: [] };
+                liveAggregates = { accounts_by_type: [], loans_by_type: [], channels: [], segments: [], fraud_by_category: [], branches_by_state: [] };
                 renderExplorerTable(activeTab);
                 renderRunsTable([]);
             }
@@ -935,7 +951,15 @@ def render_dashboard_html() -> str:
                 channelChart.data.datasets[0].data = channels.map(c => c.count);
                 channelChart.update();
 
-                liveSamples = data.samples || liveSamples;
+                const aggs = data.aggregates || {};
+                liveAggregates = {
+                    accounts_by_type: aggs.accounts_by_type || [],
+                    loans_by_type: aggs.loans_by_type || [],
+                    channels: channels,
+                    segments: segments,
+                    fraud_by_category: aggs.fraud_by_category || [],
+                    branches_by_state: aggs.branches_by_state || [],
+                };
                 renderExplorerTable(activeTab);
                 renderRunsTable(data.pipeline_runs || []);
             } catch (err) {
