@@ -1,4 +1,5 @@
 import os
+import tempfile
 from dotenv import load_dotenv
 
 # Load environment variables from .env file if present
@@ -13,7 +14,7 @@ BAD_RECORDS_DIR = os.path.join(DATA_DIR, "bad_records")
 
 # In serverless environments (e.g. Vercel, AWS Lambda), the deployment root is read-only
 if os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
-    LOGS_DIR = os.getenv("LOGS_DIR", "/tmp/logs")
+    LOGS_DIR = os.getenv("LOGS_DIR", os.path.join(tempfile.gettempdir(), "logs"))
 else:
     LOGS_DIR = os.getenv("LOGS_DIR", os.path.join(BASE_DIR, "logs"))
 
