@@ -1,9 +1,11 @@
 from unittest.mock import MagicMock
 
+from psycopg2 import sql
 import pytest
 
 import scripts.load_postgres as loader
 from scripts.load_postgres import (
+    _materialize_analytics_in_schema,
     build_constraints_and_indexes,
     create_shadow_schema_tables,
     drop_schema_cascade,
@@ -11,65 +13,107 @@ from scripts.load_postgres import (
 )
 
 
+def _render_sql(stmt) -> str:
+    """Render a psycopg2.sql.Composable (or plain str) into a comparable string without a live DB."""
+    if isinstance(stmt, str):
+        return stmt
+    if isinstance(stmt, sql.Identifier):
+        escaped = stmt.string.replace('"', '""')
+        return f'"{escaped}"'
+    if isinstance(stmt, sql.SQL):
+        return stmt.string
+    if isinstance(stmt, sql.Composed):
+        return "".join(_render_sql(part) for part in stmt)
+    return str(stmt)
+
+
 def test_shadow_schema_tables_created_without_constraints():
-    """Verify shadow schema drops/creates schema and creates bare tables without PK/FK constraints."""
+    """Verify shadow schema drops/creates schema and creates bare tables without PK/FK constraints using sql.Identifier."""
     mock_cursor = MagicMock()
     tables = ["branches", "customers"]
 
     create_shadow_schema_tables(mock_cursor, "warehouse_build", tables)
-    calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
+    raw_calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
+    assert all(isinstance(q, sql.Composed) for q in raw_calls)
+    calls = [_render_sql(q) for q in raw_calls]
 
-    assert calls[0] == "DROP SCHEMA IF EXISTS warehouse_build CASCADE;"
-    assert calls[1] == "CREATE SCHEMA warehouse_build;"
-    assert "CREATE TABLE warehouse_build.branches" in calls[2]
-    assert "CREATE TABLE warehouse_build.customers" in calls[3]
+    assert calls[0] == 'DROP SCHEMA IF EXISTS "warehouse_build" CASCADE;'
+    assert calls[1] == 'CREATE SCHEMA "warehouse_build";'
+    assert 'CREATE TABLE "warehouse_build"."branches"' in calls[2]
+    assert 'CREATE TABLE "warehouse_build"."customers"' in calls[3]
     for ddl in calls[2:]:
         assert "PRIMARY KEY" not in ddl
         assert "REFERENCES" not in ddl
 
 
 def test_post_load_constraints_indexes_and_not_valid_fks():
-    """Verify PKs, indexes, FKs (NOT VALID then VALIDATE), and ANALYZE run in order."""
+    """Verify PKs, indexes, FKs (NOT VALID then VALIDATE), and ANALYZE run in order with safe SQL identifiers."""
     mock_cursor = MagicMock()
     tables = ["branches", "employees"]
 
     build_constraints_and_indexes(mock_cursor, "warehouse_build", tables)
-    calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
+    raw_calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
+    assert all(isinstance(q, sql.Composed) for q in raw_calls)
+    calls = [_render_sql(q) for q in raw_calls]
 
-    assert "ALTER TABLE warehouse_build.branches ADD PRIMARY KEY (branch_id);" in calls
-    assert "ALTER TABLE warehouse_build.employees ADD PRIMARY KEY (employee_id);" in calls
-    assert "CREATE INDEX idx_employees_branch_id ON warehouse_build.employees (branch_id);" in calls
+    assert 'ALTER TABLE "warehouse_build"."branches" ADD PRIMARY KEY ("branch_id");' in calls
+    assert 'ALTER TABLE "warehouse_build"."employees" ADD PRIMARY KEY ("employee_id");' in calls
+    assert 'CREATE INDEX "idx_employees_branch_id" ON "warehouse_build"."employees" ("branch_id");' in calls
 
     fk_add_idx = next(
-        i for i, sql in enumerate(calls) if "ADD CONSTRAINT fk_employees_branch" in sql and "NOT VALID" in sql
+        i for i, stmt in enumerate(calls) if 'ADD CONSTRAINT "fk_employees_branch"' in stmt and "NOT VALID" in stmt
     )
-    fk_val_idx = next(i for i, sql in enumerate(calls) if "VALIDATE CONSTRAINT fk_employees_branch" in sql)
+    fk_val_idx = next(
+        i for i, stmt in enumerate(calls) if 'VALIDATE CONSTRAINT "fk_employees_branch"' in stmt
+    )
     assert fk_add_idx < fk_val_idx
-    assert "ANALYZE warehouse_build.branches;" in calls
-    assert "ANALYZE warehouse_build.employees;" in calls
+    assert 'ANALYZE "warehouse_build"."branches";' in calls
+    assert 'ANALYZE "warehouse_build"."employees";' in calls
 
 
 def test_atomic_schema_swap_renames_existing_and_build_schemas():
-    """Verify ALTER SCHEMA RENAME swaps live -> old and build -> live inside one transaction."""
+    """Verify ALTER SCHEMA RENAME swaps live -> old and build -> live inside one transaction using sql.Identifier."""
     mock_cursor = MagicMock()
     mock_cursor.fetchone.return_value = [True]
 
     swap_schemas_atomically(mock_cursor, "warehouse", "warehouse_build", "warehouse_old")
-    calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
+    raw_calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
+    assert isinstance(raw_calls[1], sql.Composed)
+    assert isinstance(raw_calls[2], sql.Composed)
+    calls = [_render_sql(q) for q in raw_calls]
 
-    assert calls[1] == "ALTER SCHEMA warehouse RENAME TO warehouse_old;"
-    assert calls[2] == "ALTER SCHEMA warehouse_build RENAME TO warehouse;"
+    assert calls[1] == 'ALTER SCHEMA "warehouse" RENAME TO "warehouse_old";'
+    assert calls[2] == 'ALTER SCHEMA "warehouse_build" RENAME TO "warehouse";'
 
     # First-ever load when live schema does not exist yet
     mock_cursor.reset_mock()
     mock_cursor.fetchone.return_value = [False]
     swap_schemas_atomically(mock_cursor, "warehouse", "warehouse_build", "warehouse_old")
-    first_calls = [c[0][0] for c in mock_cursor.execute.call_args_list]
-    assert first_calls[1] == "ALTER SCHEMA warehouse_build RENAME TO warehouse;"
+    first_calls = [_render_sql(c[0][0]) for c in mock_cursor.execute.call_args_list]
+    assert first_calls[1] == 'ALTER SCHEMA "warehouse_build" RENAME TO "warehouse";'
 
     mock_cursor.reset_mock()
     drop_schema_cascade(mock_cursor, "warehouse_old")
-    assert mock_cursor.execute.call_args_list[0][0][0] == "DROP SCHEMA IF EXISTS warehouse_old CASCADE;"
+    drop_stmt = mock_cursor.execute.call_args_list[0][0][0]
+    assert isinstance(drop_stmt, sql.Composed)
+    assert _render_sql(drop_stmt) == 'DROP SCHEMA IF EXISTS "warehouse_old" CASCADE;'
+
+
+def test_loader_sql_quotes_special_character_schema_names():
+    """Verify CLI-provided schema names with special characters are safely quoted via sql.Identifier."""
+    mock_cursor = MagicMock()
+    evil_schema = 'my"schema; DROP TABLE x'
+
+    drop_schema_cascade(mock_cursor, evil_schema)
+    drop_stmt = mock_cursor.execute.call_args_list[0][0][0]
+    assert isinstance(drop_stmt, sql.Composed)
+    assert _render_sql(drop_stmt) == 'DROP SCHEMA IF EXISTS "my""schema; DROP TABLE x" CASCADE;'
+
+    mock_cursor.reset_mock()
+    _materialize_analytics_in_schema(mock_cursor, evil_schema)
+    search_path_stmt = mock_cursor.execute.call_args_list[0][0][0]
+    assert isinstance(search_path_stmt, sql.Composed)
+    assert _render_sql(search_path_stmt) == 'SET LOCAL search_path TO "my""schema; DROP TABLE x", public;'
 
 
 def test_concurrent_run_prevention_via_advisory_lock(monkeypatch):

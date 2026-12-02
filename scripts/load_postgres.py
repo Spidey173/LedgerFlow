@@ -15,6 +15,8 @@ import sys
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from psycopg2 import sql
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from utils.config import (
@@ -196,7 +198,9 @@ def copy_csv_to_table(cursor, table_name: str, csv_path: str) -> None:
     with open(csv_path, "r", encoding="utf-8") as f:
         header = f.readline().strip()
         f.seek(0)
-        copy_sql = f"COPY {table_name} ({header}) FROM STDIN WITH CSV HEADER"
+        table_ident = sql.SQL(".").join(sql.Identifier(part) for part in table_name.split("."))
+        col_idents = sql.SQL(", ").join(sql.Identifier(col.strip()) for col in header.split(","))
+        copy_sql = sql.SQL("COPY {} ({}) FROM STDIN WITH CSV HEADER").format(table_ident, col_idents)
         cursor.copy_expert(copy_sql, f)
     elapsed = round((datetime.now() - start).total_seconds(), 2)
     logger.info(f"Loaded '{table_name}' in {elapsed}s.")
@@ -204,42 +208,79 @@ def copy_csv_to_table(cursor, table_name: str, csv_path: str) -> None:
 
 def create_shadow_schema_tables(cursor, schema_name: str, tables: Sequence[str]) -> None:
     """Create a fresh shadow schema with bare tables (no PKs, indexes, or FKs)."""
-    cursor.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE;")
-    cursor.execute(f"CREATE SCHEMA {schema_name};")
+    schema_ident = sql.Identifier(schema_name)
+    cursor.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE;").format(schema_ident))
+    cursor.execute(sql.SQL("CREATE SCHEMA {};").format(schema_ident))
     for table in tables:
         ddl = TABLE_COLUMN_DDL[table]
-        cursor.execute(f"CREATE TABLE {schema_name}.{table} ({ddl});")
+        cursor.execute(
+            sql.SQL("CREATE TABLE {}.{} ({});").format(
+                schema_ident,
+                sql.Identifier(table),
+                sql.SQL(ddl),
+            )
+        )
 
 
 def build_constraints_and_indexes(cursor, schema_name: str, tables: Sequence[str]) -> None:
     """Add PKs, secondary indexes, FKs (NOT VALID then VALIDATE), and ANALYZE on shadow schema."""
     table_set = set(tables)
+    schema_ident = sql.Identifier(schema_name)
 
     # 1. Primary keys (sort-based bulk B-tree build)
     for table in tables:
         pk_col = TABLE_PRIMARY_KEYS[table]
-        cursor.execute(f"ALTER TABLE {schema_name}.{table} ADD PRIMARY KEY ({pk_col});")
+        cursor.execute(
+            sql.SQL("ALTER TABLE {}.{} ADD PRIMARY KEY ({});").format(
+                schema_ident,
+                sql.Identifier(table),
+                sql.Identifier(pk_col),
+            )
+        )
 
     # 2. Secondary indexes (sort-based bulk B-tree build)
     for idx_name, table, col in SECONDARY_INDEXES:
         if table in table_set:
-            cursor.execute(f"CREATE INDEX {idx_name} ON {schema_name}.{table} ({col});")
+            cursor.execute(
+                sql.SQL("CREATE INDEX {} ON {}.{} ({});").format(
+                    sql.Identifier(idx_name),
+                    schema_ident,
+                    sql.Identifier(table),
+                    sql.Identifier(col),
+                )
+            )
 
     # 3. Foreign keys: add NOT VALID then VALIDATE CONSTRAINT (set-based scan)
     for fk_name, child, child_col, parent, parent_col in FOREIGN_KEYS:
         if child in table_set and parent in table_set:
             cursor.execute(
-                f"ALTER TABLE {schema_name}.{child} "
-                f"ADD CONSTRAINT {fk_name} FOREIGN KEY ({child_col}) "
-                f"REFERENCES {schema_name}.{parent}({parent_col}) ON DELETE RESTRICT NOT VALID;"
+                sql.SQL(
+                    "ALTER TABLE {}.{} "
+                    "ADD CONSTRAINT {} FOREIGN KEY ({}) "
+                    "REFERENCES {}.{}({}) ON DELETE RESTRICT NOT VALID;"
+                ).format(
+                    schema_ident,
+                    sql.Identifier(child),
+                    sql.Identifier(fk_name),
+                    sql.Identifier(child_col),
+                    schema_ident,
+                    sql.Identifier(parent),
+                    sql.Identifier(parent_col),
+                )
             )
             cursor.execute(
-                f"ALTER TABLE {schema_name}.{child} VALIDATE CONSTRAINT {fk_name};"
+                sql.SQL("ALTER TABLE {}.{} VALIDATE CONSTRAINT {};").format(
+                    schema_ident,
+                    sql.Identifier(child),
+                    sql.Identifier(fk_name),
+                )
             )
 
     # 4. Refresh planner statistics before swap
     for table in tables:
-        cursor.execute(f"ANALYZE {schema_name}.{table};")
+        cursor.execute(
+            sql.SQL("ANALYZE {}.{};").format(schema_ident, sql.Identifier(table))
+        )
 
 
 def swap_schemas_atomically(cursor, live_schema: str, build_schema: str, old_schema: str) -> None:
@@ -253,13 +294,25 @@ def swap_schemas_atomically(cursor, live_schema: str, build_schema: str, old_sch
     )
     live_exists = cursor.fetchone()[0]
     if live_exists:
-        cursor.execute(f"ALTER SCHEMA {live_schema} RENAME TO {old_schema};")
-    cursor.execute(f"ALTER SCHEMA {build_schema} RENAME TO {live_schema};")
+        cursor.execute(
+            sql.SQL("ALTER SCHEMA {} RENAME TO {};").format(
+                sql.Identifier(live_schema),
+                sql.Identifier(old_schema),
+            )
+        )
+    cursor.execute(
+        sql.SQL("ALTER SCHEMA {} RENAME TO {};").format(
+            sql.Identifier(build_schema),
+            sql.Identifier(live_schema),
+        )
+    )
 
 
 def drop_schema_cascade(cursor, schema_name: str) -> None:
     """Drop a schema and all its objects if it exists."""
-    cursor.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE;")
+    cursor.execute(
+        sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE;").format(sql.Identifier(schema_name))
+    )
 
 
 def get_git_sha() -> str:
@@ -308,7 +361,9 @@ def _materialize_analytics_in_schema(cursor, target_schema: str) -> None:
         raise FileNotFoundError(f"Analytics SQL not found at {sql_path}")
     with open(sql_path, "r", encoding="utf-8") as f:
         sql_text = f.read()
-    cursor.execute(f"SET LOCAL search_path TO {target_schema}, public;")
+    cursor.execute(
+        sql.SQL("SET LOCAL search_path TO {}, public;").format(sql.Identifier(target_schema))
+    )
     cursor.execute(sql_text)
 
 
@@ -381,7 +436,11 @@ def load_all_curated_data(
         loaded_counts: Dict[str, int] = {}
         for table, path in load_plan:
             copy_csv_to_table(cursor, f"{build_schema}.{table}", path)
-            cursor.execute(f"SELECT COUNT(*) FROM {build_schema}.{table};")
+            cursor.execute(
+                sql.SQL("SELECT COUNT(*) FROM {}.{};").format(
+                    sql.Identifier(build_schema), sql.Identifier(table)
+                )
+            )
             loaded_counts[table] = cursor.fetchone()[0]
 
         logger.info("Shadow schema COPY verification complete:")
@@ -415,7 +474,11 @@ def load_all_curated_data(
         # Post-load verification
         logger.info(f"\n--- Live Warehouse Table Record Verification ({schema}, 10 Tables) ---")
         for table in tables:
-            cursor.execute(f"SELECT COUNT(*) FROM {schema}.{table};")
+            cursor.execute(
+                sql.SQL("SELECT COUNT(*) FROM {}.{};").format(
+                    sql.Identifier(schema), sql.Identifier(table)
+                )
+            )
             count = cursor.fetchone()[0]
             logger.info(f"  • {table:<22}: {count:,} rows")
 
