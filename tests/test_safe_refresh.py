@@ -132,3 +132,45 @@ def test_concurrent_run_prevention_via_advisory_lock(monkeypatch):
 
     assert "Another pipeline refresh operation is currently in progress" in str(exc_info.value)
     assert mock_conn.rollback.call_count >= 1
+
+
+def test_load_all_curated_data_missing_csv_never_opens_db_connection(monkeypatch):
+    """Verify missing curated CSV fails immediately before get_connection() is ever called."""
+    get_conn_mock = MagicMock()
+    monkeypatch.setattr(loader, "get_connection", get_conn_mock)
+    monkeypatch.setattr(loader.os.path, "exists", lambda p: "loans.csv" not in p)
+
+    with pytest.raises(FileNotFoundError, match="loans"):
+        loader.load_all_curated_data()
+
+    get_conn_mock.assert_not_called()
+
+
+def test_load_all_curated_data_closes_cursor_and_connection_on_failure(monkeypatch):
+    """Verify cursor and connection are closed even when cursor() or DB operations fail."""
+    # Case 1: conn.cursor() itself raises
+    mock_conn = MagicMock()
+    mock_conn.cursor.side_effect = RuntimeError("cursor init failed")
+    monkeypatch.setattr(loader, "get_connection", lambda: mock_conn)
+    monkeypatch.setattr(loader.os.path, "exists", lambda p: True)
+
+    with pytest.raises(RuntimeError, match="cursor init failed"):
+        loader.load_all_curated_data()
+
+    mock_conn.rollback.assert_called_once()
+    mock_conn.close.assert_called_once()
+
+    # Case 2: mid-load DB failure closes both cursor and connection
+    mock_conn2 = MagicMock()
+    mock_cur2 = MagicMock()
+    mock_conn2.cursor.return_value = mock_cur2
+    mock_cur2.fetchone.return_value = [True]
+    mock_cur2.execute.side_effect = [None, RuntimeError("drop failed"), None]
+    monkeypatch.setattr(loader, "get_connection", lambda: mock_conn2)
+
+    with pytest.raises(RuntimeError, match="drop failed"):
+        loader.load_all_curated_data()
+
+    mock_cur2.close.assert_called_once()
+    mock_conn2.close.assert_called_once()
+

@@ -390,11 +390,6 @@ def load_all_curated_data(
     build_schema = f"{schema}_build"
     old_schema = f"{schema}_old"
 
-    logger.info(f"Connecting to PostgreSQL warehouse (target schema: '{schema}')...")
-    conn = get_connection()
-    conn.autocommit = False
-    cursor = conn.cursor()
-
     load_plan = [
         ("branches", BRANCHES_CURATED),
         ("employees", EMPLOYEES_CURATED),
@@ -416,7 +411,13 @@ def load_all_curated_data(
                 "Aborting load to protect warehouse integrity."
             )
 
+    logger.info(f"Connecting to PostgreSQL warehouse (target schema: '{schema}')...")
+    conn = get_connection()
+    conn.autocommit = False
+    cursor = None
+
     try:
+        cursor = conn.cursor()
         logger.info("Acquiring database refresh session advisory lock...")
         cursor.execute("SELECT pg_try_advisory_lock(%s);", (ADVISORY_LOCK_ID,))
         acquired = cursor.fetchone()[0]
@@ -484,23 +485,28 @@ def load_all_curated_data(
 
     except Exception as e:
         conn.rollback()
-        try:
-            drop_schema_cascade(cursor, build_schema)
-            conn.commit()
-        except Exception:
-            conn.rollback()
+        if cursor is not None:
+            try:
+                drop_schema_cascade(cursor, build_schema)
+                conn.commit()
+            except Exception:
+                conn.rollback()
         logger.error(
             f"Error during shadow-schema warehouse load: {e}. Rolled back; '{schema}' preserved.",
             exc_info=True,
         )
         raise e
     finally:
-        try:
-            cursor.execute("SELECT pg_advisory_unlock(%s);", (ADVISORY_LOCK_ID,))
-            conn.commit()
-        except Exception:
-            pass
-        cursor.close()
+        if cursor is not None:
+            try:
+                cursor.execute("SELECT pg_advisory_unlock(%s);", (ADVISORY_LOCK_ID,))
+                conn.commit()
+            except Exception:
+                pass
+            try:
+                cursor.close()
+            except Exception:
+                pass
         conn.close()
 
 
