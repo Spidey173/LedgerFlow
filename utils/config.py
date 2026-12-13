@@ -36,7 +36,7 @@ DB_SCHEMA = os.getenv("DB_SCHEMA", "warehouse")
 
 # API Security & Operations
 # Comma-separated list of allowed origins. Defaults to local UI/API origins if not provided.
-_default_origins = "http://localhost:3000,http://localhost:8000,http://127.0.0.1:8000,https://ledgerflow17.vercel.app"
+_default_origins = "http://localhost:3000,http://localhost:8000,http://127.0.0.1:8000,https://ledgerflow-etl.vercel.app"
 raw_origins = os.getenv("ALLOWED_ORIGINS", _default_origins).strip()
 ALLOWED_ORIGINS = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
 

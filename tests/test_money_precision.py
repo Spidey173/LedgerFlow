@@ -5,7 +5,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from cloud_aws.flink_transaction_processor import process_transaction_event
 from scripts.process_loan_payments import run_loan_payments_pipeline
 from transformation.account_transform import transform_accounts
 from transformation.card_transaction_transform import transform_card_transactions
@@ -161,19 +160,6 @@ def test_money_transforms_quantize_half_up_without_float_rounding_bugs():
     csv_buf = io.StringIO()
     lp.to_csv(csv_buf, index=False)
     assert "100.30,80.10,20.20" in csv_buf.getvalue()
-
-
-def test_flink_processor_uses_decimal_amounts():
-    """Streaming processor parses amounts as quantized Decimal without float drift."""
-    normal = process_transaction_event({"transaction_id": 1, "amount": "2.675", "channel": "UPI"})
-    assert isinstance(normal["amount"], Decimal)
-    assert normal["amount"] == Decimal("2.68")
-    assert normal["is_flagged"] is False
-
-    flagged = process_transaction_event({"transaction_id": 2, "amount": "9999.995", "channel": "Online"})
-    assert flagged["amount"] == Decimal("10000.00")
-    assert flagged["is_flagged"] is True
-    assert flagged["risk_reason"] == "HIGH_VALUE_TRANSACTION_ALERT"
 
 
 def test_loan_payments_csv_pipeline_preserves_decimal_strings(tmp_path):

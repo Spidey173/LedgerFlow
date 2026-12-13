@@ -6,7 +6,7 @@ A banking ETL pipeline, PostgreSQL 16 warehouse, and FastAPI analytics service f
 
 ## Demo
 
-🔗 **[Live Executive Dashboard](https://ledgerflow17.vercel.app/)** | 📑 **[DLQ Audit Report](https://ledgerflow17.vercel.app/audit-report)** | ⚡ **[Swagger API Docs](https://ledgerflow17.vercel.app/docs)** | 📦 **[GitHub Repository](https://github.com/Spidey173/LedgerFlow)**
+🔗 **[Live Executive Dashboard](https://ledgerflow-etl.vercel.app/)** | 📑 **[DLQ Audit Report](https://ledgerflow-etl.vercel.app/audit-report)** | ⚡ **[Swagger API Docs](https://ledgerflow-etl.vercel.app/docs)** | 📦 **[GitHub Repository](https://github.com/Spidey173/LedgerFlow)**
 
 ![LedgerFlow Dashboard](docs/dashboard.png)
 

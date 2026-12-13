@@ -48,11 +48,4 @@ make lint          # ruff check .
 pytest -v tests/   # Runs unit suite locally; live Postgres integration tests run when DB is reachable
 ```
 
-CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs `ruff check .` and unit tests on Python 3.11 and 3.12, plus a dedicated PostgreSQL 16 service job running `tests/test_postgres_integration.py` with 0 skips. See [.env.example](../.env.example) for optional CORS (`ALLOWED_ORIGINS`), demo fallback (`DEMO_MODE`), and AWS S3/SSM variables.
-
-## Optional Reference Scripts
-
-- **Airflow DAG (`dags/banking_pipeline_dag.py`):** Reference DAG definition for orchestrating the 10-table pipeline.
-- **S3 ETL Simulation (`cloud_aws/glue_banking_etl.py`):** Local `pandas` + `boto3` script covering 5 core entities.
-- **Stream Anomaly Simulation (`cloud_aws/flink_transaction_processor.py`):** Local Python threshold anomaly rules using `Decimal` amounts.
-- **Encrypted ZIP Ingestion (`cloud_aws/secure_ingest.py`):** Packages `branches.csv` and `customers.csv` into an AES-256 ZIP, uploads to S3, and decrypts in memory via AWS SSM `SecureString`.
+CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs `ruff check .` and unit tests on Python 3.11 and 3.12, plus a dedicated PostgreSQL 16 service job running `tests/test_postgres_integration.py` with 0 skips. See [.env.example](../.env.example) for optional CORS (`ALLOWED_ORIGINS`) and demo fallback (`DEMO_MODE`) variables.

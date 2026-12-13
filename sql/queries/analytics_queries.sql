@@ -169,14 +169,23 @@ GROUP BY account_type
 ORDER BY total_balance DESC;
 
 -- Query 17: Branch Efficiency - Deposits vs Disbursed Loans
-SELECT 
-    a.branch_id,
-    ROUND(SUM(DISTINCT a.balance), 2) AS total_deposits,
-    ROUND(COALESCE(SUM(DISTINCT l.loan_amount), 0), 2) AS total_loans_issued
-FROM accounts a
-LEFT JOIN loans l ON a.branch_id = l.branch_id
-GROUP BY a.branch_id
-ORDER BY total_deposits DESC
+WITH branch_deposits AS (
+    SELECT branch_id, SUM(balance) AS total_deposits
+    FROM accounts
+    GROUP BY branch_id
+),
+branch_loans AS (
+    SELECT branch_id, SUM(loan_amount) AS total_loans_issued
+    FROM loans
+    GROUP BY branch_id
+)
+SELECT
+    d.branch_id,
+    ROUND(d.total_deposits, 2) AS total_deposits,
+    ROUND(COALESCE(l.total_loans_issued, 0), 2) AS total_loans_issued
+FROM branch_deposits d
+LEFT JOIN branch_loans l ON d.branch_id = l.branch_id
+ORDER BY d.total_deposits DESC
 LIMIT 15;
 
 -- Query 18: Cardholder Fraud Victims Profiling

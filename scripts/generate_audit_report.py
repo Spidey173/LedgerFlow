@@ -525,10 +525,9 @@ def generate_audit_report_html(
                 </ul>
             </div>
             <div class="info-card">
-                <h3>Security & Load Behavior</h3>
+                <h3>Validation & Load Behavior</h3>
                 <ul>
-                    <li><strong>AWS SSM Parameter Store:</strong> Decryption keys fetched via KMS-encrypted <code>SecureString</code> when AWS SSM is configured.</li>
-                    <li><strong>AES-256 Encrypted Ingestion:</strong> Encrypted ZIP archives decrypted in memory in <code>cloud_aws/secure_ingest.py</code> (currently covering <code>branches</code> and <code>customers</code>).</li>
+                    <li><strong>Decimal Monetary Math:</strong> Uses exact quantized <code>decimal.Decimal</code> arithmetic for balances, loans, and repayments.</li>
                     <li><strong>Audited Quarantining:</strong> Invalid records are routed to <code>*_bad.csv</code> with rejection metadata rather than silently discarded.</li>
                     <li><strong>Topological Order:</strong> Dependencies resolved strictly from master branches down to transaction ledgers.</li>
                 </ul>

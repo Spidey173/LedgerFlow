@@ -47,8 +47,6 @@ API_PORT="${API_PORT:-8000}"
 RUN_API=false
 TEST_ONLY=false
 PIPELINE_ONLY=false
-RUN_AWS=false
-RUN_SECURE=false
 
 for arg in "$@"; do
     case $arg in
@@ -61,18 +59,10 @@ for arg in "$@"; do
         --pipeline-only)
             PIPELINE_ONLY=true
             ;;
-        --aws)
-            RUN_AWS=true
-            ;;
-        --secure)
-            RUN_SECURE=true
-            ;;
         --help|-h)
             echo "Usage: ./run_all.sh [OPTIONS]"
             echo ""
             echo "Options:"
-            echo "  --secure         Execute AES-256 Protected ZIP Ingestion with AWS SSM & Postgres Load"
-            echo "  --aws            Execute S3 Upload & Local S3/Stream Reference Simulation"
             echo "  --api            Start FastAPI server after pipeline execution"
             echo "  --test-only      Run pytest test suite only"
             echo "  --pipeline-only  Run 10-dataset ETL pipeline only without tests"
@@ -83,7 +73,7 @@ for arg in "$@"; do
 done
 
 # Step 1: Run Full Test Suite (Validation, Security & Safe Staged Refresh)
-if [ "${PIPELINE_ONLY}" = false ] && [ "${RUN_AWS}" = false ] && [ "${RUN_SECURE}" = false ]; then
+if [ "${PIPELINE_ONLY}" = false ]; then
     echo -e "\n${BOLD}${CYAN}[Step 1/4] Running Automated Test Suite (pytest)...${RESET}"
     ${PYTEST_BIN} -v tests/
     echo -e "${GREEN}✓ All automated tests passed successfully!${RESET}"
@@ -91,31 +81,6 @@ fi
 
 if [ "${TEST_ONLY}" = true ]; then
     echo -e "\n${GREEN}${BOLD}Test run complete.${RESET}"
-    exit 0
-fi
-
-# Branch: If --secure is specified, execute the AWS SSM Secure Ingestion Pipeline
-if [ "${RUN_SECURE}" = true ]; then
-    echo -e "\n${BOLD}${CYAN}[Secure Ingestion] Decrypting AES-256 ZIP via AWS SSM Parameter Store & Loading Postgres...${RESET}"
-    ${PYTHON_BIN} cloud_aws/secure_ingest.py
-    echo -e "\n${BOLD}${GREEN}====================================================================${RESET}"
-    echo -e "${BOLD}${GREEN}   SECURE INGESTION PIPELINE COMPLETED SUCCESSFULLY!                ${RESET}"
-    echo -e "${BOLD}${GREEN}====================================================================${RESET}"
-    exit 0
-fi
-
-# Branch: If --aws is specified, execute the AWS S3 & local reference pipeline
-if [ "${RUN_AWS}" = true ]; then
-    echo -e "\n${BOLD}${CYAN}[AWS S3 Pipeline] Executing S3 Upload & Local Reference Simulation...${RESET}"
-    ${PYTHON_BIN} cloud_aws/run_cloud_pipeline.py --flink
-    echo -e "\n${BOLD}${GREEN}====================================================================${RESET}"
-    echo -e "${BOLD}${GREEN}   AWS S3 REFERENCE PIPELINE COMPLETED SUCCESSFULLY!                ${RESET}"
-    echo -e "${BOLD}${GREEN}====================================================================${RESET}"
-    echo -e "• S3 Data Lake (Bronze):  ${GREEN}s3://${S3_BUCKET_NAME:-ledgerflow-banking-example}/bronze/raw/${RESET}"
-    echo -e "• S3 Curated (Silver)  :  ${GREEN}s3://${S3_BUCKET_NAME:-ledgerflow-banking-example}/silver/curated/${RESET}"
-    echo -e "• S3 Quarantined (DLQ) :  ${YELLOW}s3://${S3_BUCKET_NAME:-ledgerflow-banking-example}/quarantine/${RESET}"
-    echo -e "• Batch Simulation     :  ${GREEN}Local pandas/boto3 S3 ETL reference${RESET}"
-    echo -e "• Stream Simulation    :  ${GREEN}Local Python stream simulation${RESET}"
     exit 0
 fi
 
